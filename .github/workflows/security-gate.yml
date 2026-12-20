@@ -67,4 +67,11 @@ jobs:
 
       - name: Run Rust Unit & Security Tests
         working-directory: src-tauri
-        run: cargo test --lib
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! cargo test --lib -- --nocapture 2>&1 | tee rust-test.log; then
+            ERR_SUMMARY=$(grep -E "error(\[E[0-9]+\])?:|FAILED|panicked at|--> src/" rust-test.log | head -n 12 | tr '\n' ' ')
+            echo "::error title=Rust Test Failure::${ERR_SUMMARY}"
+            exit 1
+          fi
