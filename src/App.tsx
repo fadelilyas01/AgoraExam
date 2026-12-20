@@ -480,6 +480,15 @@ export default function App() {
         return;
       }
 
+      // Issue #8 : Raccourci Ctrl + Shift + T pour basculer le thème (Dark / Light / High-Contrast WCAG AAA)
+      if (e.ctrlKey && e.shiftKey && (e.key === "t" || e.key === "T")) {
+        e.preventDefault();
+        const order: Array<"dark" | "light" | "high-contrast"> = ["dark", "light", "high-contrast"];
+        const next = order[(order.indexOf(a11ySettings.theme) + 1) % order.length];
+        updateA11ySettings({ theme: next });
+        return;
+      }
+
       if (e.key === "g" || e.key === "G") {
         e.preventDefault();
         setGhostCamera((prev) => !prev);
@@ -646,8 +655,16 @@ export default function App() {
           setGazeDirection(result.gazeDirection);
 
           if (result.isLookingAway) {
+            // Issue #3 : Mode « Brouillon Papier Autorisé » — tolérance étendue (10s) si regard vers le bas
+            const allowPaperScratchpad =
+              Boolean(activeExamConfig?.allowPaperScratchpad) ||
+              (typeof window !== "undefined" &&
+                new URLSearchParams(window.location.search).get("allow_scratchpad") === "1");
+            const thresholdSeconds =
+              allowPaperScratchpad && result.gazeDirection === "down" ? 10 : 6;
+
             lookAwaySecondsRef.current += 0.2;
-            if (lookAwaySecondsRef.current >= 6) {
+            if (lookAwaySecondsRef.current >= thresholdSeconds) {
               lookAwaySecondsRef.current = 0;
               setAuditEntries((prev) => [
                 {
@@ -655,7 +672,10 @@ export default function App() {
                   timestamp: new Date().toLocaleTimeString("fr-FR"),
                   category: "vision",
                   severity: "warning",
-                  message: `Regard détourné prolongé détecté (${result.gazeDirection}).`,
+                  message:
+                    allowPaperScratchpad && result.gazeDirection === "down"
+                      ? "Regard prolongé vers le bas (> 10s en mode brouillon papier)."
+                      : `Regard détourné prolongé détecté (${result.gazeDirection}).`,
                 },
                 ...prev.slice(0, 49),
               ]);
@@ -825,6 +845,20 @@ export default function App() {
     if (!isExamStarted || isExpelled || isFinished) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Issue #12 : Neutralisation PrintScreen / Win+Shift+S + purge presse-papier OS immédiate
+      if (
+        e.key === "PrintScreen" ||
+        ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "s" || e.key === "S"))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isTauri) {
+          void invoke("vider_presse_papier").catch(() => {});
+        }
+        handleWarning("Tentative de capture d'écran neutralisée (presse-papier purgé)");
+        return false;
+      }
+
       if (e.key.startsWith("F") && e.key.length <= 3) {
         e.preventDefault();
         e.stopPropagation();
@@ -1866,7 +1900,11 @@ export default function App() {
                 </div>
 
                 <div className="mt-2.5 flex items-center justify-between text-xs text-zinc-400 font-mono">
-                  <span>Vision Locale</span>
+                  <span>
+                    {gazeDirection === "down" && activeExamConfig?.allowPaperScratchpad
+                      ? "Travail sur brouillon"
+                      : "Vision Locale"}
+                  </span>
                   <span className="text-emerald-400 font-semibold">0 flux cloud</span>
                 </div>
               </div>

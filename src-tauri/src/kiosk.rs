@@ -239,6 +239,17 @@ pub fn demarrer_watchdog_kiosk(app: AppHandle, mut rx: watch::Receiver<bool>) {
                                     processes = ?names,
                                     "ALERTE ZERO-TRUST : Programme indépendant lancé pendant l'examen."
                                 );
+                                // Issue #11 : Événement structuré dédié forbidden-process-detected
+                                if let Some(first) = spawns.first() {
+                                    let _ = window.emit(
+                                        "forbidden-process-detected",
+                                        serde_json::json!({
+                                            "process_name": first.name,
+                                            "pid": first.pid,
+                                            "threat_level": "high"
+                                        }),
+                                    );
+                                }
                                 let _ = window.emit(
                                     "security_violation",
                                     format!(

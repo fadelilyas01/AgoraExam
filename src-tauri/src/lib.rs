@@ -7,6 +7,7 @@ pub mod kiosk;
 pub mod models;
 pub mod moodle;
 pub mod process_guard;
+pub mod sandbox;
 pub mod security;
 pub mod state;
 
@@ -73,10 +74,16 @@ async fn verifier_posture_securite(
         .await
         .map_err(|_| ProctorError::WindowError)?;
 
+    let vm_report = tokio::task::spawn_blocking(move || {
+        sandbox::inspecter_environnement_virtuel(process_audit.vm_suspected)
+    })
+    .await
+    .map_err(|_| ProctorError::WindowError)?;
+
     Ok(security::evaluer_posture_securite(
         boot_instant,
         boot_utc,
-        process_audit.vm_suspected,
+        vm_report.detected,
         &binary_sha256,
     ))
 }
