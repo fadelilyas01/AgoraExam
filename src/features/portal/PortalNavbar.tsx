@@ -48,18 +48,26 @@ export const PortalNavbar: React.FC<PortalNavbarProps> = ({
         : "Contraste élevé WCAG AAA (cliquer pour passer en sombre)";
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-background/85 backdrop-blur-md">
+    <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-background/90 backdrop-blur-md">
+      {/* Filet institutionnel supérieur UQO (Pantone 7469 C) */}
+      <div aria-hidden="true" className="h-[3px] w-full bg-primary" />
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
-        {/* Gauche : Identité épurée */}
+        {/* Gauche : Identité institutionnelle UQO × AgoraExam */}
         <button
           type="button"
           onClick={() => handleSelect("home")}
           className="flex items-center gap-2.5 rounded-md py-1 text-left transition-opacity hover:opacity-90"
         >
           <AgoraExamLogo size={26} />
-          <span className="text-[15px] font-semibold tracking-tight text-foreground">
-            AgoraExam
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[15px] font-semibold tracking-tight text-foreground">
+              AgoraExam
+            </span>
+            <span aria-hidden="true" className="h-3.5 w-px bg-border" />
+            <span className="font-mono text-[11px] font-semibold tracking-wider text-primary">
+              UQO
+            </span>
+          </div>
         </button>
 
         {/* Centre : Navigation aérée avec indicateur actif fin */}

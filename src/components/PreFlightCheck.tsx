@@ -713,12 +713,14 @@ export function PreFlightCheck({
   };
 
   return (
-    <div className="flex min-h-screen w-full max-w-full items-center justify-center bg-zinc-950 p-3 sm:p-6 text-zinc-100 font-sans antialiased overflow-x-hidden">
-      <div className="w-full max-w-2xl rounded-3xl border border-zinc-800 bg-zinc-900/90 p-4 sm:p-8 shadow-2xl backdrop-blur-xl">
-        {/* En-tête Institutionnel avec Logo Réel AgoraExam */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-zinc-800 pb-5 gap-4">
+    <div className="flex min-h-screen w-full max-w-full items-center justify-center bg-background p-3 sm:p-6 text-foreground font-sans antialiased overflow-x-hidden">
+      <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-card shadow-lg">
+        <div aria-hidden="true" className="h-[3px] w-full bg-primary" />
+        <div className="p-4 sm:p-8">
+        {/* En-tête Institutionnel UQO × AgoraExam */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-border pb-5 gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-2xl bg-zinc-950 border border-zinc-800 shadow-md shrink-0">
+            <div className="flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-xl bg-background border border-border shrink-0">
               <AgoraExamLogo size={28} />
             </div>
             <div className="min-w-0">
@@ -1308,12 +1310,13 @@ export function PreFlightCheck({
             <button
               onClick={handleStartExam}
               disabled={!allChecksPass || !agreed}
-              className="w-full sm:w-auto min-h-[48px] flex items-center justify-center gap-2.5 rounded-xl bg-emerald-500 px-6 py-3 text-sm sm:text-base font-semibold text-zinc-950 hover:bg-emerald-400 transition-all disabled:opacity-30 disabled:cursor-not-allowed shadow-md shadow-emerald-500/10 active:scale-[0.98]"
+              className="w-full sm:w-auto min-h-[48px] flex items-center justify-center gap-2.5 rounded-xl bg-primary px-6 py-3 text-sm sm:text-base font-semibold text-primary-foreground hover:opacity-90 transition-all disabled:opacity-30 disabled:cursor-not-allowed active:scale-[0.98]"
             >
               <span>Démarrer l'Examen Sécurisé</span>
               <ArrowRight size={17} />
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>

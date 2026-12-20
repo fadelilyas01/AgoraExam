@@ -25,10 +25,10 @@ async function sha256Hex(text: string): Promise<string> {
  * Permet d'initier un examen : domaine Moodle, whitelist URLs, PIN surveillant, ConfigKey et export .agoraexam signé Ed25519.
  */
 export const DocsSection: React.FC = () => {
-  const [moodleHost, setMoodleHost] = useState("moodle.universite.fr");
+  const [moodleHost, setMoodleHost] = useState("moodle.uqo.ca");
   const [quizId, setQuizId] = useState("48291");
-  const [examCode, setExamCode] = useState("ALG402");
-  const [examTitle, setExamTitle] = useState("Algorithmique Avancée");
+  const [examCode, setExamCode] = useState("INF4183");
+  const [examTitle, setExamTitle] = useState("Algorithmique et structures de données — UQO");
   const [durationMinutes, setDurationMinutes] = useState(120);
   const [policy, setPolicy] = useState<"hybrid" | "audit" | "strict">("hybrid");
   const [allowCalculator, setAllowCalculator] = useState(true);
@@ -44,7 +44,7 @@ export const DocsSection: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState(false);
   const [configStatus, setConfigStatus] = useState<string | null>(null);
 
-  const safeHost = moodleHost.replace(/[^a-zA-Z0-9.-]/g, "") || "moodle.universite.fr";
+  const safeHost = moodleHost.replace(/[^a-zA-Z0-9.-]/g, "") || "moodle.uqo.ca";
   const safeQuiz = quizId.replace(/[^0-9]/g, "") || "48291";
   const parsedWhitelist = allowedExtraUrls
     .split("\n")
@@ -104,8 +104,8 @@ export const DocsSection: React.FC = () => {
     Débranchez tout écran secondaire${examAccessHash ? ", préparez le code d'accès communiqué par votre enseignant" : ""} puis lancez l'épreuve dans AgoraExam.
   </p>
   <a href="agoraexam://launch?host=${safeHost}&quizid=${safeQuiz}&policy=${policy}${allowPaperScratchpad ? "&allow_scratchpad=1" : ""}${examAccessHash ? `&access_hash=${encodeURIComponent(examAccessHash)}` : ""}"
-     style="display:inline-block;padding:10px 16px;background:#059669;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">
-    Ouvrir l'épreuve dans AgoraExam
+     style="display:inline-block;padding:10px 16px;background:#005f85;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">
+    Ouvrir l'épreuve dans AgoraExam (UQO)
   </a>
 </div>`;
 

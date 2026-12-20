@@ -3,43 +3,49 @@
 @tailwind utilities;
 
 @layer base {
-  /* Thème Sombre par défaut : Neutres froids mats (Règle 90/8/2, jamais #000000) */
+  /*
+   * Mini Design System Officiel — Identité Visuelle UQO (Université du Québec en Outaouais)
+   * Couleur institutionnelle : Pantone 7469 C (#005F85 / RGB 0-95-133 / HSL 197 100% 26%)
+   * Règle 90 / 8 / 2 : 90% surfaces neutres mates, 8% structure 1px, 2% accent UQO
+   */
+
+  /* Thème Clair UQO par défaut (fidèle à uqo.ca & moodle.uqo.ca) */
   :root,
-  .dark {
-    --background: 220 12% 7%;
-    --foreground: 210 14% 94%;
-    --card: 220 12% 10%;
-    --card-foreground: 210 14% 94%;
-    --primary: 160 64% 40%;
-    --primary-foreground: 220 12% 7%;
-    --muted: 220 10% 16%;
-    --muted-foreground: 215 10% 66%;
-    --destructive: 0 62% 50%;
-    --destructive-foreground: 0 0% 98%;
-    --warning: 38 78% 52%;
-    --warning-foreground: 220 12% 7%;
-    --border: 220 10% 18%;
-    --input: 220 10% 18%;
-    --ring: 160 64% 40%;
+  .light {
+    --background: 210 25% 97%;
+    --foreground: 207 38% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 207 38% 12%;
+    --primary: 197 100% 26%;
+    --primary-foreground: 0 0% 100%;
+    --muted: 210 20% 92%;
+    --muted-foreground: 207 16% 42%;
+    --destructive: 0 72% 44%;
+    --destructive-foreground: 0 0% 100%;
+    --warning: 35 84% 40%;
+    --warning-foreground: 0 0% 100%;
+    --border: 210 20% 86%;
+    --input: 210 20% 84%;
+    --ring: 197 100% 26%;
   }
 
-  /* Thème Clair : Papier neutre mat pour salles lumineuses (jamais #FFFFFF pur en fond) */
-  .light {
-    --background: 40 12% 96%;
-    --foreground: 220 16% 12%;
-    --card: 0 0% 99%;
-    --card-foreground: 220 16% 12%;
-    --primary: 160 68% 30%;
-    --primary-foreground: 0 0% 99%;
-    --muted: 220 10% 90%;
-    --muted-foreground: 220 10% 40%;
-    --destructive: 0 70% 42%;
-    --destructive-foreground: 0 0% 99%;
-    --warning: 34 80% 38%;
-    --warning-foreground: 0 0% 99%;
-    --border: 220 10% 84%;
-    --input: 220 10% 84%;
-    --ring: 160 68% 30%;
+  /* Thème Sombre UQO (Ardoise nuit froide + Bleu-Sarcelle UQO haute lisibilité WCAG AA) */
+  .dark {
+    --background: 208 32% 8%;
+    --foreground: 210 24% 94%;
+    --card: 208 28% 11%;
+    --card-foreground: 210 24% 94%;
+    --primary: 196 76% 46%;
+    --primary-foreground: 208 32% 8%;
+    --muted: 208 22% 17%;
+    --muted-foreground: 210 14% 68%;
+    --destructive: 0 68% 54%;
+    --destructive-foreground: 0 0% 98%;
+    --warning: 38 82% 54%;
+    --warning-foreground: 208 32% 8%;
+    --border: 208 20% 20%;
+    --input: 208 20% 20%;
+    --ring: 196 76% 46%;
   }
 
   /* Thème Haut Contraste WCAG AAA (ratio >= 10:1) */
@@ -48,16 +54,16 @@
     --foreground: 0 0% 100%;
     --card: 0 0% 8%;
     --card-foreground: 0 0% 100%;
-    --primary: 158 100% 46%;
+    --primary: 196 100% 56%;
     --primary-foreground: 0 0% 0%;
     --muted: 0 0% 16%;
-    --muted-foreground: 0 0% 86%;
+    --muted-foreground: 0 0% 88%;
     --destructive: 0 100% 62%;
     --destructive-foreground: 0 0% 0%;
     --warning: 48 100% 56%;
     --warning-foreground: 0 0% 0%;
-    --border: 0 0% 52%;
-    --input: 0 0% 52%;
+    --border: 0 0% 55%;
+    --input: 0 0% 55%;
     --ring: 48 100% 56%;
   }
 
@@ -110,7 +116,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Animations strictement GPU (transform & opacity uniquement — 60/120 FPS, zéro reflow/repaint) */
+/* Animations strictement GPU (transform & opacity uniquement — 60/120 FPS) */
 @keyframes fadeInUp {
   from {
     opacity: 0;
@@ -167,7 +173,7 @@
 
 .interactive-card:hover {
   transform: translate3d(0, -1px, 0);
-  border-color: hsl(var(--primary) / 0.45);
+  border-color: hsl(var(--primary) / 0.55);
 }
 
 .interactive-button {
@@ -206,18 +212,18 @@
   background: hsl(var(--muted-foreground));
 }
 
-/* Styles d'impression officielle pour le Reçu d'Examen */
+/* Styles d'impression officielle pour le Reçu d'Examen UQO */
 @media print {
   body {
     background: #ffffff !important;
-    color: #09090b !important;
+    color: #13202b !important;
   }
   .no-print {
     display: none !important;
   }
   .print-surface {
     background: #ffffff !important;
-    color: #09090b !important;
-    border-color: #d4d4d8 !important;
+    color: #13202b !important;
+    border-color: #dce3ea !important;
   }
 }

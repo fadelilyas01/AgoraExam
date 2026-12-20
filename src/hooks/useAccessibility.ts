@@ -4,7 +4,7 @@ import { AccessibilitySettings, AccessibilitySettingsSchema } from "../types/exa
 const STORAGE_KEY = "agora_a11y_settings_v1";
 
 const DEFAULT_SETTINGS: AccessibilitySettings = {
-  theme: "dark",
+  theme: "light",
   fontScale: "normal",
   dyslexiaFriendly: false,
   extraTimePercent: 0,

@@ -1316,20 +1316,24 @@ export default function App() {
   const timerPercentage = Math.max(0, Math.min(100, (secondsRemaining / 7200) * 100));
 
   return (
-    <div className="flex h-screen w-full max-w-full flex-col bg-zinc-950 text-zinc-100 font-sans overflow-hidden antialiased">
+    <div className="flex h-screen w-full max-w-full flex-col bg-background text-foreground font-sans overflow-hidden antialiased">
+      {/* Filet institutionnel supérieur UQO (Pantone 7469 C) */}
+      <div aria-hidden="true" className="h-[3px] w-full bg-primary shrink-0" />
       {/* Canvas invisible pour capture d'infractions */}
       <canvas ref={canvasRef} className="hidden" />
 
       {/* 1. TOP HUD / BARRE DE SÉCURITÉ OFFICIELLE */}
-      <header className="flex h-16 items-center justify-between border-b border-zinc-800/80 bg-zinc-900/95 px-3 sm:px-6 backdrop-blur z-20">
+      <header className="flex h-16 items-center justify-between border-b border-border bg-card/95 px-3 sm:px-6 backdrop-blur z-20">
         {/* Identité logicielle & Statut Kiosk */}
         <div className="flex items-center gap-2.5 sm:gap-3.5">
-          <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-zinc-950 border border-zinc-800 shadow-sm shrink-0">
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-background border border-border shadow-sm shrink-0">
             <AgoraExamLogo size={20} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-xs sm:text-sm font-bold tracking-tight text-zinc-100">AgoraExam</span>
+              <span className="text-xs sm:text-sm font-bold tracking-tight text-foreground">
+                AgoraExam <span className="font-mono text-primary">• UQO</span>
+              </span>
               {isTauri ? (
                 <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] sm:text-xs font-mono font-semibold text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5 whitespace-nowrap">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -1342,8 +1346,9 @@ export default function App() {
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-zinc-400 hidden sm:block truncate">
-              Algorithmique Avancée ⬢ Réf: ALG402 ⬢ Épreuve Universitaire
+            <p className="text-[11px] text-muted-foreground hidden sm:block truncate">
+              {activeExamConfig?.examTitle || "Algorithmique et structures de données — UQO"} •{" "}
+              {activeExamConfig?.examCode || "INF4183"} • moodle.uqo.ca
             </p>
           </div>
         </div>

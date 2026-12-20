@@ -33,9 +33,9 @@ pub struct ExamMetadata {
 impl Default for ExamMetadata {
     fn default() -> Self {
         Self {
-            institution: "Établissement d'Enseignement Supérieur".to_string(),
-            exam_code: "SESSION-STANDARD".to_string(),
-            exam_title: "Évaluation Surveillée".to_string(),
+            institution: "Université du Québec en Outaouais (UQO)".to_string(),
+            exam_code: "INF4183".to_string(),
+            exam_title: "Évaluation Surveillée — Moodle UQO".to_string(),
             candidate_id: "CANDIDAT-NON-ASSIGNE".to_string(),
             total_questions: 8,
         }

@@ -21,19 +21,19 @@ export function AgoraExamLogo({ size = 28, className = "" }: LogoProps) {
     >
       <defs>
         <linearGradient id="agoraShieldGrad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#10b981" />
-          <stop offset="100%" stopColor="#059669" />
+          <stop offset="0%" stopColor="#148fbe" />
+          <stop offset="100%" stopColor="#005f85" />
         </linearGradient>
         <linearGradient id="agoraInnerGrad" x1="24" y1="10" x2="24" y2="38" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="100%" stopColor="#a7f3d0" />
+          <stop offset="100%" stopColor="#bae6fd" />
         </linearGradient>
       </defs>
 
-      {/* Bouclier d'encadrement géométrique souverain */}
+      {/* Bouclier d'encadrement géométrique souverain (Couleurs institutionnelles UQO #005F85) */}
       <path
         d="M24 4L7 11V23.5C7 34.2 14.3 43.1 24 45.8C33.7 43.1 41 34.2 41 23.5V11L24 4Z"
-        fill="#09090b"
+        fill="#0b2538"
         stroke="url(#agoraShieldGrad)"
         strokeWidth="2.5"
         strokeLinejoin="round"
@@ -42,8 +42,8 @@ export function AgoraExamLogo({ size = 28, className = "" }: LogoProps) {
       {/* Cadre biseauté interne */}
       <path
         d="M24 8L11 13.8V23.2C11 31.8 16.7 39.2 24 41.5C31.3 39.2 37 31.8 37 23.2V13.8L24 8Z"
-        fill="#18181b"
-        opacity="0.85"
+        fill="#004461"
+        opacity="0.9"
       />
 
       {/* Fronton de l'Agora & Colonnes académiques stylisées */}
@@ -54,9 +54,9 @@ export function AgoraExamLogo({ size = 28, className = "" }: LogoProps) {
       />
 
       {/* Les 3 colonnes de l'agora (Défense en profondeur) */}
-      <rect x="18" y="19.5" width="2.5" height="11" rx="1.2" fill="#34d399" />
+      <rect x="18" y="19.5" width="2.5" height="11" rx="1.2" fill="#7dd3fc" />
       <rect x="22.75" y="19.5" width="2.5" height="11" rx="1.2" fill="#ffffff" />
-      <rect x="27.5" y="19.5" width="2.5" height="11" rx="1.2" fill="#34d399" />
+      <rect x="27.5" y="19.5" width="2.5" height="11" rx="1.2" fill="#7dd3fc" />
 
       {/* Base du temple / livre ouvert scellé */}
       <path
@@ -65,7 +65,7 @@ export function AgoraExamLogo({ size = 28, className = "" }: LogoProps) {
       />
 
       {/* Point focal de vérification cryptographique */}
-      <circle cx="24" cy="24.5" r="1.5" fill="#10b981" />
+      <circle cx="24" cy="24.5" r="1.5" fill="#38bdf8" />
     </svg>
   );
 }

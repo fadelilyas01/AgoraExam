@@ -102,17 +102,18 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <div className="lg:col-span-6 space-y-6 animate-fade-in-up">
             <div className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
               <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-              <span>Architecture autonome type Safe Exam Browser • Open Source</span>
+              <span>Université du Québec en Outaouais • Compatible Moodle UQO</span>
             </div>
 
             <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
-              Le navigateur d'examen souverain, sans aucun serveur distant.
+              Le navigateur d'examen souverain aux couleurs de l'UQO.
             </h1>
 
             <p className="max-w-xl text-base leading-relaxed text-muted-foreground">
-              AgoraExam verrouille le poste candidat en mode Kiosk natif, se connecte directement à
-              votre plateforme Moodle et exécute les contrôles d'intégrité intégralement en local —
-              zéro cloud, zéro abonnement, conformité RGPD par construction.
+              AgoraExam verrouille le poste candidat en mode Kiosk natif, se connecte directement à{" "}
+              <span className="font-mono text-sm text-foreground">moodle.uqo.ca</span> et exécute
+              les contrôles d'intégrité intégralement en local — zéro serveur distant, zéro
+              abonnement, conformité Loi 25 & RGPD.
             </p>
 
             {/* Actions : 1 Primaire + 1 Secondaire */}
@@ -159,7 +160,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 <div className="flex items-center gap-2.5">
                   <AgoraExamLogo size={18} />
                   <span className="text-xs font-medium text-foreground">
-                    Session Verrouillée — Moodle
+                    Session Verrouillée — moodle.uqo.ca
                   </span>
                 </div>
                 <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
