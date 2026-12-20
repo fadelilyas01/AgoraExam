@@ -96,6 +96,10 @@ async fn charger_config_signee(
         ));
     }
 
+    // Contrôle de la fenêtre horaire d'ouverture / fermeture définie par l'administrateur
+    config_file::verifier_fenetre_horaire(&signed_config.payload, chrono::Utc::now())
+        .map_err(|e| ProctorError::ReceiptSerializationError(e))?;
+
     let safe_url = moodle::valider_url_moodle_avec_dns(&signed_config.payload.allowed_moodle_url).await?;
 
     if let Some(pin_hash) = signed_config.payload.proctor_pin_argon2_hash.clone() {
@@ -489,6 +493,110 @@ async fn sceller_resultats_examen(
     })
 }
 
+/// Retourne le contenu d'un fichier .agoraexam ou lien agoraexam:// reçu au lancement OS (double-clic / deep-link)
+#[tauri::command]
+async fn recuperer_lancement_initial(
+    state: tauri::State<'_, ExamState>,
+) -> Result<Option<String>, ProctorError> {
+    let arg = state.initial_launch_arg.read().ok().and_then(|g| g.clone());
+    let Some(raw) = arg else {
+        return Ok(None);
+    };
+
+    if raw.starts_with("agoraexam://") {
+        return Ok(Some(raw));
+    }
+
+    if raw.to_lowercase().ends_with(".agoraexam") {
+        let content = tokio::fs::read_to_string(&raw)
+            .await
+            .map_err(|e| ProctorError::EvidenceStorageError(format!("Lecture .agoraexam impossible: {}", e)))?;
+        return Ok(Some(content));
+    }
+
+    Ok(None)
+}
+
+/// Sauvegarde sur disque un snapshot de reprise après panne batterie / crash (avec empreinte SHA-256)
+#[tauri::command]
+async fn sauvegarder_etat_reprise(
+    app: AppHandle,
+    snapshot_json: String,
+) -> Result<(), ProctorError> {
+    use sha2::{Digest, Sha256};
+
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("./evidence"));
+    let recovery_dir = app_data_dir.join("recovery");
+    tokio::fs::create_dir_all(&recovery_dir)
+        .await
+        .map_err(|e| ProctorError::EvidenceStorageError(e.to_string()))?;
+
+    let digest = format!("{:x}", Sha256::digest(snapshot_json.as_bytes()));
+    let envelope = serde_json::json!({
+        "savedAt": chrono::Utc::now().to_rfc3339(),
+        "sha256": digest,
+        "payload": snapshot_json,
+    });
+    let bytes = serde_json::to_vec(&envelope)
+        .map_err(|e| ProctorError::ReceiptSerializationError(e.to_string()))?;
+
+    tokio::fs::write(recovery_dir.join("session_recovery.json"), bytes)
+        .await
+        .map_err(|e| ProctorError::EvidenceStorageError(e.to_string()))?;
+
+    Ok(())
+}
+
+/// Charge et vérifie l'intégrité du snapshot de reprise après panne batterie / crash
+#[tauri::command]
+async fn charger_etat_reprise(app: AppHandle) -> Result<Option<String>, ProctorError> {
+    use sha2::{Digest, Sha256};
+
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("./evidence"));
+    let recovery_file = app_data_dir.join("recovery").join("session_recovery.json");
+
+    let Ok(bytes) = tokio::fs::read(&recovery_file).await else {
+        return Ok(None);
+    };
+
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(None);
+    };
+
+    let (Some(expected_sha), Some(payload)) = (
+        parsed.get("sha256").and_then(|v| v.as_str()),
+        parsed.get("payload").and_then(|v| v.as_str()),
+    ) else {
+        return Ok(None);
+    };
+
+    let computed = format!("{:x}", Sha256::digest(payload.as_bytes()));
+    if computed != expected_sha {
+        tracing::warn!("Snapshot de reprise altéré ou corrompu : ignoré (Fail-Secure).");
+        return Ok(None);
+    }
+
+    Ok(Some(payload.to_string()))
+}
+
+/// Supprime proprement le snapshot de reprise une fois la copie remise
+#[tauri::command]
+async fn effacer_etat_reprise(app: AppHandle) -> Result<(), ProctorError> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("./evidence"));
+    let recovery_file = app_data_dir.join("recovery").join("session_recovery.json");
+    let _ = tokio::fs::remove_file(recovery_file).await;
+    Ok(())
+}
+
 /// Vérifie le code d'accès candidat configuré par l'administrateur (temps constant + rate-limiting CWE-307)
 #[tauri::command]
 #[tracing::instrument(skip(state, code, expected_hash))]
@@ -568,9 +676,21 @@ pub fn run() {
             alerter_surveillant,
             sceller_resultats_examen,
             verifier_pin_surveillant,
-            verifier_code_acces_examen
+            verifier_code_acces_examen,
+            recuperer_lancement_initial,
+            sauvegarder_etat_reprise,
+            charger_etat_reprise,
+            effacer_etat_reprise
         ])
         .setup(|app| {
+            // Capture d'un fichier .agoraexam ou d'un lien agoraexam:// passé au lancement OS
+            if let Some(launch_arg) = std::env::args().skip(1).find(|a| {
+                a.starts_with("agoraexam://") || a.to_lowercase().ends_with(".agoraexam")
+            }) {
+                if let Ok(mut guard) = app.state::<ExamState>().initial_launch_arg.write() {
+                    *guard = Some(launch_arg);
+                }
+            }
             if let Some(main_window) = app.get_webview_window("main") {
                 let _ = main_window.set_focus();
                 tracing::info!("Application AgoraExam initialisée.");

@@ -19,6 +19,16 @@ import { PolicyCombobox } from "./Combobox";
 import { ProcessAuditResult, ProcessAuditResultSchema } from "../types/exam";
 import { inspectWebcamIntegrity } from "../domain/webcamGuard";
 import { isValidAccessCodeHash, verifyExamAccessCode } from "../domain/accessCode";
+import { checkExamTimeWindow } from "../domain/examSchedule";
+
+export interface LoadedExamConfig {
+  examCode?: string;
+  examTitle?: string;
+  moodleUrl?: string;
+  durationMinutes?: number;
+  allowCalculator?: boolean;
+  allowPaperScratchpad?: boolean;
+}
 
 interface HardwareStatus {
   singleMonitor: boolean;
@@ -35,6 +45,7 @@ interface PreFlightCheckProps {
   onOpenDocs?: () => void;
   policy?: "hybrid" | "audit" | "strict";
   onPolicyChange?: (policy: "hybrid" | "audit" | "strict") => void;
+  onConfigLoaded?: (config: LoadedExamConfig) => void;
 }
 
 export function PreFlightCheck({
@@ -44,6 +55,7 @@ export function PreFlightCheck({
   onOpenDocs,
   policy = "hybrid",
   onPolicyChange,
+  onConfigLoaded,
 }: PreFlightCheckProps) {
   const [hardware, setHardware] = useState<HardwareStatus>({
     singleMonitor: true,
@@ -76,6 +88,7 @@ export function PreFlightCheck({
   const [accessAttempts, setAccessAttempts] = useState<number>(0);
   const [accessLockoutUntil, setAccessLockoutUntil] = useState<number>(0);
   const [isVerifyingCode, setIsVerifyingCode] = useState<boolean>(false);
+  const [timeWindowBlockedReason, setTimeWindowBlockedReason] = useState<string | null>(null);
   const configFileInputRef = useRef<HTMLInputElement | null>(null);
   const [processAudit, setProcessAudit] = useState<ProcessAuditResult>({
     is_clean: true,
@@ -509,55 +522,128 @@ export function PreFlightCheck({
     };
   }, [isTauri]);
 
-  // L'examen exige obligatoirement 1 seul écran, une webcam réelle certifiée, un environnement logiciel conforme et le code d'accès admin si configuré
+  // L'examen exige obligatoirement 1 seul écran, une webcam réelle certifiée, un environnement logiciel conforme, la fenêtre horaire valide et le code d'accès admin si configuré
   const allChecksPass =
     hardware.singleMonitor &&
     hardware.cameraReady &&
     !isSimulatedStream &&
     (!isTauri || processAudit.is_clean) &&
+    !timeWindowBlockedReason &&
     accessUnlocked;
 
-  const handleLoadConfigFile = async (file: File) => {
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as {
-        payload?: {
-          exam_title?: string;
-          exam_code?: string;
-          policy?: "hybrid" | "audit" | "strict";
-          access_code_hash?: string | null;
+  const applyRawConfigText = useCallback(
+    async (text: string, fallbackName: string) => {
+      try {
+        if (text.startsWith("agoraexam://")) {
+          const parsedUrl = new URL(text.replace("agoraexam://", "https://"));
+          const host = parsedUrl.searchParams.get("host");
+          const quizId = parsedUrl.searchParams.get("quizid");
+          const accessHash = parsedUrl.searchParams.get("access_hash");
+          const urlPolicy = parsedUrl.searchParams.get("policy") as "hybrid" | "audit" | "strict" | null;
+
+          if (urlPolicy && onPolicyChange) onPolicyChange(urlPolicy);
+          if (host) {
+            onConfigLoaded?.({
+              moodleUrl: `https://${host}${quizId ? `/mod/quiz/view.php?id=${quizId}` : ""}`,
+              examTitle: `Épreuve Moodle #${quizId || ""}`.trim(),
+            });
+            setLoadedConfigTitle(`Moodle : ${host}`);
+          }
+          if (isValidAccessCodeHash(accessHash)) {
+            setRequiredAccessHash(accessHash);
+            setAccessUnlocked(false);
+          }
+          return;
+        }
+
+        const parsed = JSON.parse(text) as {
+          payload?: {
+            exam_title?: string;
+            exam_code?: string;
+            allowed_moodle_url?: string;
+            duration_minutes?: number;
+            allow_calculator?: boolean;
+            allow_paper_scratchpad?: boolean;
+            policy?: "hybrid" | "audit" | "strict";
+            access_code_hash?: string | null;
+            valid_from_iso?: string | null;
+            valid_until_iso?: string | null;
+          };
         };
-      };
-      if (!parsed.payload) {
-        setAccessError("Fichier .agoraexam invalide.");
-        return;
-      }
+        if (!parsed.payload) {
+          setAccessError("Fichier .agoraexam invalide.");
+          return;
+        }
 
-      if (isTauri) {
-        await invoke("charger_config_signee", { signedConfig: parsed });
-      }
+        const windowCheck = checkExamTimeWindow(
+          parsed.payload.valid_from_iso,
+          parsed.payload.valid_until_iso
+        );
+        if (!windowCheck.allowed) {
+          setTimeWindowBlockedReason(windowCheck.reason || "Hors fenêtre horaire autorisée.");
+        } else {
+          setTimeWindowBlockedReason(null);
+        }
 
-      if (parsed.payload.policy && onPolicyChange) {
-        onPolicyChange(parsed.payload.policy);
-      }
+        if (isTauri) {
+          await invoke("charger_config_signee", { signedConfig: parsed });
+        }
 
-      setLoadedConfigTitle(
-        parsed.payload.exam_title || parsed.payload.exam_code || file.name
-      );
+        if (parsed.payload.policy && onPolicyChange) {
+          onPolicyChange(parsed.payload.policy);
+        }
 
-      if (isValidAccessCodeHash(parsed.payload.access_code_hash)) {
-        setRequiredAccessHash(parsed.payload.access_code_hash);
-        setAccessUnlocked(false);
-        setAccessCodeInput("");
-        setAccessError(null);
-      } else {
-        setRequiredAccessHash(null);
-        setAccessUnlocked(true);
-        setAccessError(null);
+        onConfigLoaded?.({
+          examCode: parsed.payload.exam_code,
+          examTitle: parsed.payload.exam_title,
+          moodleUrl: parsed.payload.allowed_moodle_url,
+          durationMinutes: parsed.payload.duration_minutes,
+          allowCalculator: parsed.payload.allow_calculator,
+          allowPaperScratchpad: parsed.payload.allow_paper_scratchpad,
+        });
+
+        setLoadedConfigTitle(
+          parsed.payload.exam_title || parsed.payload.exam_code || fallbackName
+        );
+
+        if (isValidAccessCodeHash(parsed.payload.access_code_hash)) {
+          setRequiredAccessHash(parsed.payload.access_code_hash);
+          setAccessUnlocked(false);
+          setAccessCodeInput("");
+          setAccessError(null);
+        } else {
+          setRequiredAccessHash(null);
+          setAccessUnlocked(true);
+          setAccessError(null);
+        }
+      } catch {
+        setAccessError(
+          "Impossible de charger ce fichier .agoraexam (signature, fenêtre horaire ou format invalide)."
+        );
       }
-    } catch {
-      setAccessError("Impossible de charger ce fichier .agoraexam (signature ou format invalide).");
-    }
+    },
+    [isTauri, onConfigLoaded, onPolicyChange]
+  );
+
+  // Chargement automatique au boot si lancé par double-clic .agoraexam ou lien agoraexam://
+  useEffect(() => {
+    if (!isTauri) return;
+    let active = true;
+    void invoke<string | null>("recuperer_lancement_initial")
+      .then((raw) => {
+        if (active && raw) {
+          void applyRawConfigText(raw, "Configuration d'épreuve");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isTauri, applyRawConfigText]);
+
+  const handleLoadConfigFile = async (file: File) => {
+    const text = await file.text();
+    await applyRawConfigText(text, file.name);
   };
 
   const handleVerifyAccessCode = async () => {
@@ -1045,6 +1131,12 @@ export function PreFlightCheck({
                 <p className="text-xs text-emerald-400 flex items-center gap-1.5">
                   <Check size={14} />
                   <span>Code d'accès validé. Vous pouvez démarrer l'épreuve.</span>
+                </p>
+              )}
+
+              {timeWindowBlockedReason && (
+                <p role="alert" className="text-xs text-amber-300 font-medium">
+                  {timeWindowBlockedReason}
                 </p>
               )}
 

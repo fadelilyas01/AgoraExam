@@ -31,6 +31,8 @@ import { ViewLoadingSkeleton } from "./components/ui/Skeleton";
 import { AccessibilityToolbar } from "./components/exam/AccessibilityToolbar";
 import { ExamToolbox } from "./components/exam/ExamToolbox";
 import { ProctorAuditDrawer, AuditLogEntry } from "./components/exam/ProctorAuditDrawer";
+import { ExamTimerBadge } from "./components/exam/ExamTimerBadge";
+import type { LoadedExamConfig } from "./components/PreFlightCheck";
 import { useAccessibility } from "./hooks/useAccessibility";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { offlineExamBuffer } from "./infrastructure/offlineBuffer";
@@ -225,6 +227,8 @@ export default function App() {
   const [voiceDetected, setVoiceDetected] = useState<boolean>(false);
   const [showAuditDrawer, setShowAuditDrawer] = useState<boolean>(false);
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
+  const [activeExamConfig, setActiveExamConfig] = useState<LoadedExamConfig | null>(null);
+  const [useLiveLmsFrame, setUseLiveLmsFrame] = useState<boolean>(true);
   const lookAwaySecondsRef = useRef<number>(0);
   const [fontSizeLevel, setFontSizeLevel] = useState<"normal" | "large" | "xlarge">("normal");
 
@@ -1010,6 +1014,12 @@ export default function App() {
           onStreamReady={(stream) => setMediaStream(stream)}
           policy={policy}
           onPolicyChange={(newPolicy) => setPolicy(newPolicy)}
+          onConfigLoaded={(cfg) => {
+            setActiveExamConfig(cfg);
+            if (cfg.durationMinutes && cfg.durationMinutes >= 10) {
+              setSecondsRemaining(cfg.durationMinutes * 60);
+            }
+          }}
           onOpenDocs={() => {
             setViewMode("portal");
             window.location.hash = "#docs";
@@ -1460,7 +1470,39 @@ export default function App() {
         </div>
       )}
 
-      {/* 2. ZONE CENTRALE : NAVIGATEUR MOODLE INTÉGRÉ & QUESTIONNAIRE RÉEL */}
+      {/* 2. ZONE CENTRALE : NAVIGATEUR MOODLE INTÉGRÉ (URL RÉELLE) OU QUESTIONNAIRE DÉMO */}
+      {activeExamConfig?.moodleUrl && useLiveLmsFrame ? (
+        <div className="flex flex-1 flex-col overflow-hidden bg-background">
+          <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Lock size={13} className="text-primary shrink-0" />
+              <span className="font-mono text-muted-foreground truncate">
+                {activeExamConfig.moodleUrl}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <ExamTimerBadge
+                secondsRemaining={secondsRemaining}
+                totalSeconds={(activeExamConfig.durationMinutes || 120) * 60}
+              />
+              <button
+                type="button"
+                onClick={() => setUseLiveLmsFrame(false)}
+                className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+              >
+                Vue locale
+              </button>
+            </div>
+          </div>
+          <iframe
+            src={activeExamConfig.moodleUrl}
+            title={activeExamConfig.examTitle || "Épreuve Moodle Sécurisée"}
+            sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
+            referrerPolicy="no-referrer"
+            className="flex-1 w-full border-0 bg-white"
+          />
+        </div>
+      ) : (
       <div className="flex flex-1 overflow-hidden">
         {/* Volet latéral gauche : Navigation du Quiz Moodle (Desktop uniquement) */}
         <aside className="hidden md:flex w-64 border-r border-zinc-800/80 bg-zinc-950/70 p-5 flex-col justify-between flex-shrink-0">
@@ -1832,6 +1874,7 @@ export default function App() {
           </div>
         </main>
       </div>
+      )}
 
       {/* 4. MODAL D'AIDE AUX RACCOURCIS CLAVIER D'EXAMEN */}
       {showShortcutsModal && (

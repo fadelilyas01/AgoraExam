@@ -57,6 +57,8 @@ pub struct ExamState {
     pub pin_rate_limiter: Mutex<PinRateLimiter>,
     /// Snapshot Zero-Trust des processus autorisés au démarrage de l'examen
     pub process_baseline: Mutex<Option<ProcessBaseline>>,
+    /// Configuration ou lien agoraexam:// reçu au lancement OS (double-clic .agoraexam / deep-link)
+    pub initial_launch_arg: RwLock<Option<String>>,
 }
 
 impl Default for ExamState {
@@ -108,6 +110,7 @@ impl Default for ExamState {
             http_client: client,
             pin_rate_limiter: Mutex::new(PinRateLimiter::default()),
             process_baseline: Mutex::new(None),
+            initial_launch_arg: RwLock::new(None),
         }
     }
 }

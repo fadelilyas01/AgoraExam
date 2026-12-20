@@ -18,6 +18,12 @@ pub struct AgoraExamConfigPayload {
     pub proctor_pin_argon2_hash: Option<String>,
     #[serde(default)]
     pub access_code_hash: Option<String>,
+    #[serde(default)]
+    pub allowed_extra_urls: Vec<String>,
+    #[serde(default)]
+    pub valid_from_iso: Option<String>,
+    #[serde(default)]
+    pub valid_until_iso: Option<String>,
 }
 
 /// Enveloppe signée Ed25519 d'un fichier .agoraexam
@@ -109,6 +115,68 @@ pub fn verifier_code_acces_candidat(input: &str, expected_hash: &str) -> bool {
     false
 }
 
+/// Vérifie que la date/heure UTC actuelle est bien dans la fenêtre d'accès définie par l'administrateur
+pub fn verifier_fenetre_horaire(
+    payload: &AgoraExamConfigPayload,
+    now_utc: chrono::DateTime<chrono::Utc>,
+) -> Result<(), String> {
+    if let Some(ref from_str) = payload.valid_from_iso {
+        if !from_str.trim().is_empty() {
+            let from_dt = chrono::DateTime::parse_from_rfc3339(from_str.trim())
+                .map_err(|_| "Format de date d'ouverture invalide".to_string())?
+                .with_timezone(&chrono::Utc);
+            if now_utc < from_dt {
+                return Err(format!(
+                    "Cette épreuve n'est pas encore ouverte (ouverture prévue à {} UTC).",
+                    from_dt.format("%d/%m/%Y %H:%M")
+                ));
+            }
+        }
+    }
+
+    if let Some(ref until_str) = payload.valid_until_iso {
+        if !until_str.trim().is_empty() {
+            let until_dt = chrono::DateTime::parse_from_rfc3339(until_str.trim())
+                .map_err(|_| "Format de date de fermeture invalide".to_string())?
+                .with_timezone(&chrono::Utc);
+            if now_utc > until_dt {
+                return Err(format!(
+                    "La fenêtre d'accès à cette épreuve est expirée depuis {} UTC.",
+                    until_dt.format("%d/%m/%Y %H:%M")
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Vérifie si une URL cible appartient à la liste blanche de l'épreuve (Moodle + URLs secondaires)
+pub fn est_url_dans_whitelist(url: &str, allowed_moodle: &str, extra_urls: &[String]) -> bool {
+    let Ok(target) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    let Some(target_host) = target.host_str() else {
+        return false;
+    };
+
+    if let Ok(base) = reqwest::Url::parse(allowed_moodle.trim()) {
+        if base.host_str() == Some(target_host) && target.scheme() == base.scheme() {
+            return true;
+        }
+    }
+
+    for extra in extra_urls {
+        if let Ok(allowed) = reqwest::Url::parse(extra.trim()) {
+            if allowed.host_str() == Some(target_host) && target.scheme() == "https" {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +191,43 @@ mod tests {
         assert!(verifier_code_acces_candidat("  EXAM-2026  ", &expected));
         assert!(!verifier_code_acces_candidat("EXAM-2025", &expected));
         assert!(!verifier_code_acces_candidat("", &expected));
+    }
+
+    #[test]
+    fn test_fenetre_horaire_et_whitelist() {
+        let now = chrono::Utc::now();
+        let payload = AgoraExamConfigPayload {
+            version: "0.2.0".into(),
+            exam_code: "ALG402".into(),
+            exam_title: "Test".into(),
+            institution: "Univ".into(),
+            allowed_moodle_url: "https://moodle.univ.fr/mod/quiz/view.php?id=1".into(),
+            policy: "hybrid".into(),
+            duration_minutes: 90,
+            allow_paper_scratchpad: true,
+            allow_calculator: true,
+            proctor_pin_argon2_hash: None,
+            access_code_hash: None,
+            allowed_extra_urls: vec!["https://docs.python.org/3/".into()],
+            valid_from_iso: Some((now - chrono::Duration::minutes(10)).to_rfc3339()),
+            valid_until_iso: Some((now + chrono::Duration::minutes(30)).to_rfc3339()),
+        };
+
+        assert!(verifier_fenetre_horaire(&payload, now).is_ok());
+        assert!(est_url_dans_whitelist(
+            "https://moodle.univ.fr/mod/quiz/attempt.php?attempt=9",
+            &payload.allowed_moodle_url,
+            &payload.allowed_extra_urls
+        ));
+        assert!(est_url_dans_whitelist(
+            "https://docs.python.org/3/library/math.html",
+            &payload.allowed_moodle_url,
+            &payload.allowed_extra_urls
+        ));
+        assert!(!est_url_dans_whitelist(
+            "https://chatgpt.com/",
+            &payload.allowed_moodle_url,
+            &payload.allowed_extra_urls
+        ));
     }
 }

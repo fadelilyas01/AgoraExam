@@ -34,6 +34,8 @@ export const DocsSection: React.FC = () => {
   const [allowCalculator, setAllowCalculator] = useState(true);
   const [allowPaperScratchpad, setAllowPaperScratchpad] = useState(true);
   const [allowedExtraUrls, setAllowedExtraUrls] = useState("");
+  const [validFromLocal, setValidFromLocal] = useState("");
+  const [validUntilLocal, setValidUntilLocal] = useState("");
   const [examAccessCode, setExamAccessCode] = useState("");
   const [examAccessHash, setExamAccessHash] = useState<string>("");
   const [proctorPinInput, setProctorPinInput] = useState("");
@@ -144,6 +146,8 @@ export const DocsSection: React.FC = () => {
       allow_calculator: allowCalculator,
       proctor_pin_argon2_hash: proctorPinHash,
       access_code_hash: examAccessHash || null,
+      valid_from_iso: validFromLocal ? new Date(validFromLocal).toISOString() : null,
+      valid_until_iso: validUntilLocal ? new Date(validUntilLocal).toISOString() : null,
       config_key_sha256: configKey,
     };
 
@@ -298,6 +302,34 @@ export const DocsSection: React.FC = () => {
                 <option value="audit">Audit seul (Consignation silencieuse)</option>
                 <option value="strict">Strict (Clôture automatique après 3 alertes)</option>
               </select>
+            </div>
+
+            {/* Fenêtre horaire d'accès (anti-démarrage anticipé, sans serveur) */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="valid-from" className="text-xs font-medium text-muted-foreground">
+                  Ouverture d'accès (optionnel)
+                </label>
+                <input
+                  id="valid-from"
+                  type="datetime-local"
+                  value={validFromLocal}
+                  onChange={(e) => setValidFromLocal(e.target.value)}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground tabular-nums"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="valid-until" className="text-xs font-medium text-muted-foreground">
+                  Fermeture d'accès (optionnel)
+                </label>
+                <input
+                  id="valid-until"
+                  type="datetime-local"
+                  value={validUntilLocal}
+                  onChange={(e) => setValidUntilLocal(e.target.value)}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground tabular-nums"
+                />
+              </div>
             </div>
 
             {/* Code d'accès candidat obligatoire (porte d'entrée de l'examen) */}
