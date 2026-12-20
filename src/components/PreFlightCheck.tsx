@@ -18,6 +18,7 @@ import { AgoraExamLogo } from "./Logos";
 import { PolicyCombobox } from "./Combobox";
 import { ProcessAuditResult, ProcessAuditResultSchema } from "../types/exam";
 import { inspectWebcamIntegrity } from "../domain/webcamGuard";
+import { isValidAccessCodeHash, verifyExamAccessCode } from "../domain/accessCode";
 
 interface HardwareStatus {
   singleMonitor: boolean;
@@ -58,6 +59,24 @@ export function PreFlightCheck({
   const [activeTab, setActiveTab] = useState<"check" | "privacy">("check");
   const [isSimulatedStream, setIsSimulatedStream] = useState<boolean>(false);
   const [isClosingApps, setIsClosingApps] = useState<boolean>(false);
+  const [requiredAccessHash, setRequiredAccessHash] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("access_hash");
+    return isValidAccessCodeHash(fromUrl) ? fromUrl : null;
+  });
+  const [loadedConfigTitle, setLoadedConfigTitle] = useState<string | null>(null);
+  const [accessCodeInput, setAccessCodeInput] = useState<string>("");
+  const [accessUnlocked, setAccessUnlocked] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    const params = new URLSearchParams(window.location.search);
+    return !isValidAccessCodeHash(params.get("access_hash"));
+  });
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const [accessAttempts, setAccessAttempts] = useState<number>(0);
+  const [accessLockoutUntil, setAccessLockoutUntil] = useState<number>(0);
+  const [isVerifyingCode, setIsVerifyingCode] = useState<boolean>(false);
+  const configFileInputRef = useRef<HTMLInputElement | null>(null);
   const [processAudit, setProcessAudit] = useState<ProcessAuditResult>({
     is_clean: true,
     detected_apps: [],
@@ -490,12 +509,102 @@ export function PreFlightCheck({
     };
   }, [isTauri]);
 
-  // L'examen exige obligatoirement 1 seul écran, une webcam réelle certifiée et un environnement logiciel conforme
+  // L'examen exige obligatoirement 1 seul écran, une webcam réelle certifiée, un environnement logiciel conforme et le code d'accès admin si configuré
   const allChecksPass =
     hardware.singleMonitor &&
     hardware.cameraReady &&
     !isSimulatedStream &&
-    (!isTauri || processAudit.is_clean);
+    (!isTauri || processAudit.is_clean) &&
+    accessUnlocked;
+
+  const handleLoadConfigFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        payload?: {
+          exam_title?: string;
+          exam_code?: string;
+          policy?: "hybrid" | "audit" | "strict";
+          access_code_hash?: string | null;
+        };
+      };
+      if (!parsed.payload) {
+        setAccessError("Fichier .agoraexam invalide.");
+        return;
+      }
+
+      if (isTauri) {
+        await invoke("charger_config_signee", { signedConfig: parsed });
+      }
+
+      if (parsed.payload.policy && onPolicyChange) {
+        onPolicyChange(parsed.payload.policy);
+      }
+
+      setLoadedConfigTitle(
+        parsed.payload.exam_title || parsed.payload.exam_code || file.name
+      );
+
+      if (isValidAccessCodeHash(parsed.payload.access_code_hash)) {
+        setRequiredAccessHash(parsed.payload.access_code_hash);
+        setAccessUnlocked(false);
+        setAccessCodeInput("");
+        setAccessError(null);
+      } else {
+        setRequiredAccessHash(null);
+        setAccessUnlocked(true);
+        setAccessError(null);
+      }
+    } catch {
+      setAccessError("Impossible de charger ce fichier .agoraexam (signature ou format invalide).");
+    }
+  };
+
+  const handleVerifyAccessCode = async () => {
+    if (!requiredAccessHash || isVerifyingCode) return;
+    const now = Date.now();
+    if (now < accessLockoutUntil) {
+      const secs = Math.ceil((accessLockoutUntil - now) / 1000);
+      setAccessError(`Trop de tentatives. Patientez ${secs}s avant de réessayer.`);
+      return;
+    }
+
+    setIsVerifyingCode(true);
+    setAccessError(null);
+    try {
+      let ok = false;
+      if (isTauri) {
+        ok = await invoke<boolean>("verifier_code_acces_examen", {
+          code: accessCodeInput,
+          expectedHash: requiredAccessHash,
+        });
+      } else {
+        ok = await verifyExamAccessCode(accessCodeInput, requiredAccessHash);
+      }
+
+      if (ok) {
+        setAccessUnlocked(true);
+        setAccessAttempts(0);
+        setAccessError(null);
+      } else {
+        const nextAttempts = accessAttempts + 1;
+        setAccessAttempts(nextAttempts);
+        if (nextAttempts >= 3) {
+          setAccessLockoutUntil(Date.now() + 30000);
+          setAccessAttempts(0);
+          setAccessError("3 codes incorrects. Saisie verrouillée pendant 30 secondes.");
+        } else {
+          setAccessError(
+            `Code d'accès incorrect (${3 - nextAttempts} essai(s) restant(s)).`
+          );
+        }
+      }
+    } catch {
+      setAccessError("Vérification temporairement verrouillée après trop d'essais.");
+    } finally {
+      setIsVerifyingCode(false);
+    }
+  };
 
   const handleStartExam = async () => {
     if (!allChecksPass || !agreed) return;
@@ -845,6 +954,104 @@ export function PreFlightCheck({
                     </span>
                   </button>
                 </div>
+              )}
+            </div>
+
+            {/* Carte 4 : Fichier .agoraexam & Verrou Code d'Accès Administrateur */}
+            <div
+              className={`rounded-2xl border p-4 sm:p-5 space-y-3 transition-colors ${
+                accessUnlocked
+                  ? "border-zinc-800 bg-zinc-950/60"
+                  : "border-amber-500/40 bg-amber-500/10"
+              }`}
+            >
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl shrink-0 ${
+                      accessUnlocked
+                        ? "bg-zinc-800 text-zinc-100"
+                        : "bg-amber-500/20 text-amber-400"
+                    }`}
+                  >
+                    <Lock size={18} />
+                  </div>
+                  <div>
+                    <span className="text-sm font-bold block text-zinc-100">
+                      {requiredAccessHash
+                        ? "Code d'accès à l'épreuve requis"
+                        : "Configuration d'épreuve (.agoraexam)"}
+                    </span>
+                    <span className="text-xs text-zinc-400 font-mono">
+                      {loadedConfigTitle
+                        ? loadedConfigTitle
+                        : requiredAccessHash
+                          ? accessUnlocked
+                            ? "Accès autorisé"
+                            : "Verrouillé par l'enseignant"
+                          : "Aucun code exigé (ou charger un fichier .agoraexam)"}
+                    </span>
+                  </div>
+                </div>
+
+                <input
+                  ref={configFileInputRef}
+                  type="file"
+                  accept=".agoraexam,.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleLoadConfigFile(f);
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => configFileInputRef.current?.click()}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors"
+                >
+                  Charger .agoraexam
+                </button>
+              </div>
+
+              {requiredAccessHash && !accessUnlocked && (
+                <div className="flex flex-col gap-2 pt-1 sm:flex-row">
+                  <input
+                    type="password"
+                    value={accessCodeInput}
+                    onChange={(e) => {
+                      setAccessCodeInput(e.target.value);
+                      setAccessError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleVerifyAccessCode();
+                    }}
+                    aria-label="Code d'accès à l'examen fourni par l'enseignant"
+                    placeholder="Saisissez le code d'accès communiqué en salle"
+                    className="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={isVerifyingCode || !accessCodeInput.trim()}
+                    onClick={() => void handleVerifyAccessCode()}
+                    className="min-h-[42px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors"
+                  >
+                    {isVerifyingCode ? "Vérification..." : "Déverrouiller l'accès"}
+                  </button>
+                </div>
+              )}
+
+              {requiredAccessHash && accessUnlocked && (
+                <p className="text-xs text-emerald-400 flex items-center gap-1.5">
+                  <Check size={14} />
+                  <span>Code d'accès validé. Vous pouvez démarrer l'épreuve.</span>
+                </p>
+              )}
+
+              {accessError && (
+                <p role="alert" className="text-xs text-rose-400">
+                  {accessError}
+                </p>
               )}
             </div>
 

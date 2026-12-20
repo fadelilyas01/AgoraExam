@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Copy, Check, Shield, BookOpen, Download, FileKey2, KeyRound, Globe } from "lucide-react";
+import { Copy, Check, Shield, BookOpen, Download, FileKey2, KeyRound, Globe, Lock } from "lucide-react";
 import { MoodleLogo } from "../../components/Logos";
+import { hashExamAccessCode } from "../../domain/accessCode";
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -33,6 +34,8 @@ export const DocsSection: React.FC = () => {
   const [allowCalculator, setAllowCalculator] = useState(true);
   const [allowPaperScratchpad, setAllowPaperScratchpad] = useState(true);
   const [allowedExtraUrls, setAllowedExtraUrls] = useState("");
+  const [examAccessCode, setExamAccessCode] = useState("");
+  const [examAccessHash, setExamAccessHash] = useState<string>("");
   const [proctorPinInput, setProctorPinInput] = useState("");
   const [configKey, setConfigKey] = useState<string>("");
   const [copiedHtml, setCopiedHtml] = useState(false);
@@ -47,6 +50,27 @@ export const DocsSection: React.FC = () => {
     .filter((u) => u.startsWith("https://"));
 
   useEffect(() => {
+    let cancelled = false;
+    if (examAccessCode.trim().length >= 4) {
+      void hashExamAccessCode(examAccessCode).then((h) => {
+        if (!cancelled) setExamAccessHash(h);
+      });
+    } else {
+      setExamAccessHash("");
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [examAccessCode]);
+
+  const generateRandomAccessCode = () => {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const bytes = window.crypto.getRandomValues(new Uint8Array(8));
+    const code = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+    setExamAccessCode(`${code.slice(0, 4)}-${code.slice(4)}`);
+  };
+
+  useEffect(() => {
     const canonical = JSON.stringify({
       host: safeHost,
       quizId: safeQuiz,
@@ -56,6 +80,7 @@ export const DocsSection: React.FC = () => {
       allowCalculator,
       allowPaperScratchpad,
       allowedExtraUrls: parsedWhitelist,
+      requiresAccessCode: examAccessHash.length > 0,
     });
     void sha256Hex(canonical).then(setConfigKey);
   }, [
@@ -67,15 +92,16 @@ export const DocsSection: React.FC = () => {
     allowCalculator,
     allowPaperScratchpad,
     allowedExtraUrls,
+    examAccessHash,
   ]);
 
   const moodleHtmlSnippet = `<!-- Bouton de lancement direct AgoraExam (Sans serveur tiers) -->
 <div style="padding:16px;border:1px solid #d4d4d8;border-radius:8px;font-family:sans-serif;">
   <strong>Examen surveillé via AgoraExam</strong>
   <p style="margin:8px 0 12px;font-size:14px;color:#52525b;">
-    Débranchez tout écran secondaire puis lancez l'épreuve dans l'application AgoraExam.
+    Débranchez tout écran secondaire${examAccessHash ? ", préparez le code d'accès communiqué par votre enseignant" : ""} puis lancez l'épreuve dans AgoraExam.
   </p>
-  <a href="agoraexam://launch?host=${safeHost}&quizid=${safeQuiz}&policy=${policy}${allowPaperScratchpad ? "&allow_scratchpad=1" : ""}"
+  <a href="agoraexam://launch?host=${safeHost}&quizid=${safeQuiz}&policy=${policy}${allowPaperScratchpad ? "&allow_scratchpad=1" : ""}${examAccessHash ? `&access_hash=${encodeURIComponent(examAccessHash)}` : ""}"
      style="display:inline-block;padding:10px 16px;background:#059669;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">
     Ouvrir l'épreuve dans AgoraExam
   </a>
@@ -117,6 +143,7 @@ export const DocsSection: React.FC = () => {
       allow_paper_scratchpad: allowPaperScratchpad,
       allow_calculator: allowCalculator,
       proctor_pin_argon2_hash: proctorPinHash,
+      access_code_hash: examAccessHash || null,
       config_key_sha256: configKey,
     };
 
@@ -271,6 +298,39 @@ export const DocsSection: React.FC = () => {
                 <option value="audit">Audit seul (Consignation silencieuse)</option>
                 <option value="strict">Strict (Clôture automatique après 3 alertes)</option>
               </select>
+            </div>
+
+            {/* Code d'accès candidat obligatoire (porte d'entrée de l'examen) */}
+            <div className="space-y-1.5 rounded-lg border border-primary/30 bg-primary/5 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="exam-access-code"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground"
+                >
+                  <Lock size={12} className="text-primary" />
+                  <span>Code d'accès candidat obligatoire (min. 4 car.)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={generateRandomAccessCode}
+                  className="rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                >
+                  Générer
+                </button>
+              </div>
+              <input
+                id="exam-access-code"
+                type="text"
+                value={examAccessCode}
+                onChange={(e) => setExamAccessCode(e.target.value)}
+                placeholder="ex: ALG4-2026 (à communiquer en salle)"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                {examAccessHash
+                  ? "Verrou actif : le code est haché (SHA-256 salé) dans le fichier .agoraexam et le lien Moodle. Aucun étudiant ne peut démarrer sans ce code."
+                  : "Saisissez un code pour bloquer l'accès à l'épreuve aux candidats qui ne le possèdent pas."}
+              </p>
             </div>
 
             {/* Mot de passe surveillant de salle */}

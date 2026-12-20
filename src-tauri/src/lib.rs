@@ -104,6 +104,8 @@ async fn charger_config_signee(
         }
     }
 
+    state.set_exam_access_code_hash(signed_config.payload.access_code_hash.clone());
+
     let meta = ExamMetadata {
         institution: signed_config.payload.institution.clone(),
         exam_code: signed_config.payload.exam_code.clone(),
@@ -487,6 +489,39 @@ async fn sceller_resultats_examen(
     })
 }
 
+/// Vérifie le code d'accès candidat configuré par l'administrateur (temps constant + rate-limiting CWE-307)
+#[tauri::command]
+#[tracing::instrument(skip(state, code, expected_hash))]
+async fn verifier_code_acces_examen(
+    state: tauri::State<'_, ExamState>,
+    code: String,
+    expected_hash: Option<String>,
+) -> Result<bool, ProctorError> {
+    if let Err(remaining) = state.check_pin_rate_limit() {
+        return Err(ProctorError::PinRateLimitExceeded(remaining));
+    }
+
+    let hash_to_check = state
+        .get_exam_access_code_hash()
+        .or(expected_hash)
+        .filter(|h| !h.trim().is_empty());
+
+    let Some(target) = hash_to_check else {
+        state.mark_exam_access_unlocked();
+        return Ok(true);
+    };
+
+    let is_valid = config_file::verifier_code_acces_candidat(&code, &target);
+    if is_valid {
+        state.mark_exam_access_unlocked();
+    }
+
+    match state.record_pin_result(is_valid) {
+        Ok(valid) => Ok(valid),
+        Err(lockout_secs) => Err(ProctorError::PinRateLimitExceeded(lockout_secs)),
+    }
+}
+
 /// Vérifie cryptographiquement le code PIN surveillant via Argon2id + Rate-Limiting natif (CWE-307)
 #[tauri::command]
 #[tracing::instrument(skip(state, pin))]
@@ -532,7 +567,8 @@ pub fn run() {
             signaler_avertissement,
             alerter_surveillant,
             sceller_resultats_examen,
-            verifier_pin_surveillant
+            verifier_pin_surveillant,
+            verifier_code_acces_examen
         ])
         .setup(|app| {
             if let Some(main_window) = app.get_webview_window("main") {

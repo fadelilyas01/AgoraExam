@@ -37,6 +37,10 @@ pub struct ExamState {
     pub metadata: RwLock<ExamMetadata>,
     /// Hash Argon2id du PIN surveillant (configuré par session ou via AGORA_PROCTOR_PIN_HASH)
     pub proctor_pin_hash: RwLock<Option<String>>,
+    /// Hash salé du code d'accès candidat configuré par l'administrateur d'épreuve
+    pub exam_access_code_hash: RwLock<Option<String>>,
+    /// Indique si le candidat a validé le code d'accès à l'épreuve (ou si aucun code n'est exigé)
+    pub exam_access_unlocked: AtomicBool,
     /// Clé asymétrique Ed25519 éphémère de session pour signer cryptographiquement les reçus
     signing_key: SigningKey,
     /// Séquestre mémoire des identifiants Moodle protégés par Zeroize (CWE-312)
@@ -94,6 +98,8 @@ impl Default for ExamState {
             policy: RwLock::new("hybrid".to_string()),
             metadata: RwLock::new(ExamMetadata::default()),
             proctor_pin_hash: RwLock::new(env_pin_hash),
+            exam_access_code_hash: RwLock::new(None),
+            exam_access_unlocked: AtomicBool::new(true),
             signing_key,
             moodle_vault: Mutex::new(None),
             infractions: Mutex::new(Vec::new()),
@@ -165,6 +171,28 @@ impl ExamState {
             attempt_id = attempt_id,
             "Session d'examen et séquestre Moodle initialisés dans Rust."
         );
+    }
+
+    /// Configure un code d'accès candidat obligatoire pour l'épreuve et verrouille l'entrée
+    pub fn set_exam_access_code_hash(&self, hash: Option<String>) {
+        let has_code = hash.as_ref().map(|h| !h.trim().is_empty()).unwrap_or(false);
+        if let Ok(mut guard) = self.exam_access_code_hash.write() {
+            *guard = hash.filter(|h| !h.trim().is_empty());
+        }
+        self.exam_access_unlocked.store(!has_code, Ordering::SeqCst);
+    }
+
+    /// Récupère le hash du code d'accès candidat configuré
+    pub fn get_exam_access_code_hash(&self) -> Option<String> {
+        self.exam_access_code_hash
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+    }
+
+    /// Marque l'accès candidat comme déverrouillé après validation cryptographique du code
+    pub fn mark_exam_access_unlocked(&self) {
+        self.exam_access_unlocked.store(true, Ordering::SeqCst);
     }
 
     /// Définit le hash Argon2id du PIN surveillant pour la session active
