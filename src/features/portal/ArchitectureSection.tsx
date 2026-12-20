@@ -68,13 +68,13 @@ export const ArchitectureSection: React.FC = () => {
         {/* 3 Piliers */}
         <div className="space-y-10">
           <div className="max-w-2xl space-y-2">
-            <p className="font-mono text-xs uppercase tracking-wider text-primary">
+            <p className="font-sans text-xs font-bold uppercase tracking-wider text-primary">
               Architecture Souveraine
             </p>
-            <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            <h2 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
               La rigueur d'un navigateur Kiosk, la simplicité d'un binaire autonome.
             </h2>
-            <p className="text-sm leading-relaxed text-muted-foreground">
+            <p className="text-base leading-relaxed text-muted-foreground">
               Conçu pour les universités, écoles d'ingénieurs et centres d'examen qui refusent de
               confier les données biométriques de leurs étudiants à des plateformes externes.
             </p>
@@ -109,24 +109,24 @@ export const ArchitectureSection: React.FC = () => {
           <div className="overflow-x-auto rounded-xl border border-border bg-card">
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b border-border text-xs font-mono uppercase text-muted-foreground">
-                  <th className="px-5 py-3.5 font-medium">Capacité</th>
-                  <th className="px-5 py-3.5 font-semibold text-primary">AgoraExam</th>
-                  <th className="px-5 py-3.5 font-medium">Safe Exam Browser</th>
-                  <th className="px-5 py-3.5 font-medium">Proctoring Cloud</th>
+                <tr className="border-b border-border text-xs font-sans font-bold uppercase tracking-wide text-muted-foreground">
+                  <th className="px-5 py-3.5">Capacité</th>
+                  <th className="px-5 py-3.5 text-primary">AgoraExam</th>
+                  <th className="px-5 py-3.5">Safe Exam Browser</th>
+                  <th className="px-5 py-3.5">Proctoring Cloud</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {COMPARISON_ROWS.map((row) => (
                   <tr key={row.feature} className="hover:bg-muted/30 transition-colors">
                     <td className="px-5 py-3.5 text-foreground font-medium">{row.feature}</td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-primary">
+                    <td className="px-5 py-3.5 font-sans text-sm font-semibold text-primary">
                       <span className="inline-flex items-center gap-1.5">
-                        <Check size={13} />
+                        <Check size={14} />
                         {row.agora}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-muted-foreground">
+                    <td className="px-5 py-3.5 font-sans text-sm text-muted-foreground">
                       {row.seb === "Non" ? (
                         <span className="inline-flex items-center gap-1">
                           <Minus size={12} /> Non
@@ -135,7 +135,7 @@ export const ArchitectureSection: React.FC = () => {
                         row.seb
                       )}
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-muted-foreground">
+                    <td className="px-5 py-3.5 font-sans text-sm text-muted-foreground">
                       {row.cloud}
                     </td>
                   </tr>

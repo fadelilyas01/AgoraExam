@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "AgoraExam — UQO | Session d'Examen Sécurisée",
+        "title": "AgoraExam — Session d'Examen Sécurisée",
         "width": 1280,
         "height": 800,
         "fullscreen": true,

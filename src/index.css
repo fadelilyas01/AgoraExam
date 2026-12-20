@@ -9,43 +9,43 @@
    * Règle 90 / 8 / 2 : 90% surfaces neutres mates, 8% structure 1px, 2% accent UQO
    */
 
-  /* Thème Clair UQO par défaut (fidèle à uqo.ca & moodle.uqo.ca) */
+  /* Thème Clair UQO par défaut (fidèle à uqo.ca & moodle.uqo.ca — contraste renforcé WCAG AAA) */
   :root,
   .light {
     --background: 210 25% 97%;
-    --foreground: 207 38% 12%;
+    --foreground: 207 45% 9%;
     --card: 0 0% 100%;
-    --card-foreground: 207 38% 12%;
-    --primary: 197 100% 26%;
+    --card-foreground: 207 45% 9%;
+    --primary: 197 100% 24%;
     --primary-foreground: 0 0% 100%;
-    --muted: 210 20% 92%;
-    --muted-foreground: 207 16% 42%;
-    --destructive: 0 72% 44%;
+    --muted: 210 20% 91%;
+    --muted-foreground: 207 24% 28%;
+    --destructive: 0 74% 42%;
     --destructive-foreground: 0 0% 100%;
-    --warning: 35 84% 40%;
+    --warning: 32 88% 36%;
     --warning-foreground: 0 0% 100%;
-    --border: 210 20% 86%;
-    --input: 210 20% 84%;
-    --ring: 197 100% 26%;
+    --border: 210 20% 80%;
+    --input: 210 20% 78%;
+    --ring: 197 100% 24%;
   }
 
-  /* Thème Sombre UQO (Ardoise nuit froide + Bleu-Sarcelle UQO haute lisibilité WCAG AA) */
+  /* Thème Sombre UQO (Ardoise nuit + contraste texte renforcé WCAG AAA) */
   .dark {
-    --background: 208 32% 8%;
-    --foreground: 210 24% 94%;
+    --background: 208 32% 7%;
+    --foreground: 210 25% 98%;
     --card: 208 28% 11%;
-    --card-foreground: 210 24% 94%;
-    --primary: 196 76% 46%;
-    --primary-foreground: 208 32% 8%;
+    --card-foreground: 210 25% 98%;
+    --primary: 196 84% 52%;
+    --primary-foreground: 208 35% 7%;
     --muted: 208 22% 17%;
-    --muted-foreground: 210 14% 68%;
-    --destructive: 0 68% 54%;
-    --destructive-foreground: 0 0% 98%;
-    --warning: 38 82% 54%;
-    --warning-foreground: 208 32% 8%;
-    --border: 208 20% 20%;
-    --input: 208 20% 20%;
-    --ring: 196 76% 46%;
+    --muted-foreground: 210 18% 80%;
+    --destructive: 0 74% 58%;
+    --destructive-foreground: 0 0% 100%;
+    --warning: 40 90% 58%;
+    --warning-foreground: 208 35% 7%;
+    --border: 208 20% 24%;
+    --input: 208 20% 24%;
+    --ring: 196 84% 52%;
   }
 
   /* Thème Haut Contraste WCAG AAA (ratio >= 10:1) */
@@ -95,7 +95,7 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased font-sans selection:bg-primary/20 selection:text-primary;
+    @apply bg-background text-foreground antialiased font-sans text-[15px] leading-relaxed selection:bg-primary/20 selection:text-primary;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;

@@ -98,11 +98,9 @@ export function OfficialPortal({ initialTab = "home", onLaunchApp }: OfficialPor
           <div className="flex items-center gap-3">
             <AgoraExamLogo size={24} />
             <div>
-              <p className="text-sm font-semibold text-foreground">
-                AgoraExam <span className="font-mono text-xs text-primary">• UQO</span>
-              </p>
+              <p className="text-sm font-bold text-foreground">AgoraExam</p>
               <p className="text-xs text-muted-foreground">
-                Université du Québec en Outaouais (Gatineau • Saint-Jérôme) — Navigateur d'examen autonome
+                Navigateur d'examen autonome sans serveur distant • Open Source MIT
               </p>
             </div>
           </div>

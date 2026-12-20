@@ -288,13 +288,13 @@ export const ReceiptVerifierSection: React.FC = () => {
     <section className="bg-background">
       <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20 space-y-8">
         <div className="space-y-2 border-b border-border pb-6">
-          <p className="font-mono text-xs uppercase tracking-wider text-primary">
+          <p className="font-sans text-xs font-bold uppercase tracking-wider text-primary">
             Espace Jury & Rapports d'Examen • 100 % Local
           </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Vérifier les récépissés & générer le rapport d'examen
           </h1>
-          <p className="text-sm text-muted-foreground leading-relaxed max-w-3xl">
+          <p className="text-base text-muted-foreground leading-relaxed max-w-3xl">
             Déposez un ou plusieurs fichiers{" "}
             <code className="font-mono text-xs text-foreground">Recu-AgoraExam-*.json</code> (tout un
             amphi en une seule fois). L'audit SHA-256, Ed25519 et la détection de binaire non officiel

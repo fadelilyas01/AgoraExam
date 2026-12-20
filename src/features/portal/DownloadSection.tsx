@@ -72,13 +72,13 @@ export const DownloadSection: React.FC<DownloadSectionProps> = ({ detectedOS }) 
       <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20 space-y-10">
         <div className="flex flex-col gap-4 border-b border-border pb-8 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2 max-w-2xl">
-            <p className="font-mono text-xs uppercase tracking-wider text-primary">
+            <p className="font-sans text-xs font-bold uppercase tracking-wider text-primary">
               Distribution Officielle • v0.2.0
             </p>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
               Télécharger AgoraExam
             </h1>
-            <p className="text-sm text-muted-foreground leading-relaxed">
+            <p className="text-base text-muted-foreground leading-relaxed">
               Application autonome sans serveur distant. Chaque binaire est compilé publiquement via
               GitHub Actions avec son manifeste d'intégrité généré automatiquement au build.
             </p>
@@ -109,8 +109,8 @@ export const DownloadSection: React.FC<DownloadSectionProps> = ({ detectedOS }) 
                     <div className="flex items-center gap-2.5 text-foreground">
                       {item.icon}
                       <div>
-                        <h2 className="text-base font-semibold leading-tight">{item.name}</h2>
-                        <span className="font-mono text-[11px] text-muted-foreground">
+                        <h2 className="text-base font-bold leading-tight">{item.name}</h2>
+                        <span className="font-sans text-xs font-medium text-muted-foreground">
                           {item.arch} • <span className="tabular-nums">{item.size}</span>
                         </span>
                       </div>
@@ -122,7 +122,7 @@ export const DownloadSection: React.FC<DownloadSectionProps> = ({ detectedOS }) 
                     )}
                   </div>
 
-                  <ul className="space-y-2 text-xs text-muted-foreground leading-relaxed">
+                  <ul className="space-y-2 text-sm text-muted-foreground leading-relaxed">
                     {item.notes.map((note) => (
                       <li key={note} className="flex items-start gap-2">
                         <Check size={13} className="mt-0.5 shrink-0 text-primary" />

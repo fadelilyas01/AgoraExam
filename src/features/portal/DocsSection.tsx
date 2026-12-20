@@ -25,10 +25,10 @@ async function sha256Hex(text: string): Promise<string> {
  * Permet d'initier un examen : domaine Moodle, whitelist URLs, PIN surveillant, ConfigKey et export .agoraexam signé Ed25519.
  */
 export const DocsSection: React.FC = () => {
-  const [moodleHost, setMoodleHost] = useState("moodle.uqo.ca");
+  const [moodleHost, setMoodleHost] = useState("moodle.universite.edu");
   const [quizId, setQuizId] = useState("48291");
-  const [examCode, setExamCode] = useState("INF4183");
-  const [examTitle, setExamTitle] = useState("Algorithmique et structures de données — UQO");
+  const [examCode, setExamCode] = useState("ALG402");
+  const [examTitle, setExamTitle] = useState("Algorithmique et structures de données");
   const [durationMinutes, setDurationMinutes] = useState(120);
   const [policy, setPolicy] = useState<"hybrid" | "audit" | "strict">("hybrid");
   const [allowCalculator, setAllowCalculator] = useState(true);
@@ -44,7 +44,7 @@ export const DocsSection: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState(false);
   const [configStatus, setConfigStatus] = useState<string | null>(null);
 
-  const safeHost = moodleHost.replace(/[^a-zA-Z0-9.-]/g, "") || "moodle.uqo.ca";
+  const safeHost = moodleHost.replace(/[^a-zA-Z0-9.-]/g, "") || "moodle.universite.edu";
   const safeQuiz = quizId.replace(/[^0-9]/g, "") || "48291";
   const parsedWhitelist = allowedExtraUrls
     .split("\n")
@@ -105,7 +105,7 @@ export const DocsSection: React.FC = () => {
   </p>
   <a href="agoraexam://launch?host=${safeHost}&quizid=${safeQuiz}&policy=${policy}${allowPaperScratchpad ? "&allow_scratchpad=1" : ""}${examAccessHash ? `&access_hash=${encodeURIComponent(examAccessHash)}` : ""}"
      style="display:inline-block;padding:10px 16px;background:#005f85;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">
-    Ouvrir l'épreuve dans AgoraExam (UQO)
+    Ouvrir l'épreuve dans AgoraExam
   </a>
 </div>`;
 
@@ -199,13 +199,13 @@ export const DocsSection: React.FC = () => {
     <section className="bg-background">
       <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20 space-y-10">
         <div className="space-y-2 border-b border-border pb-6">
-          <p className="font-mono text-xs uppercase tracking-wider text-primary">
+          <p className="font-sans text-xs font-bold uppercase tracking-wider text-primary">
             Console Administrateur / Enseignant • Modèle SEB sans serveur
           </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Initier un examen & générer une configuration signée .agoraexam
           </h1>
-          <p className="text-sm text-muted-foreground leading-relaxed max-w-2xl">
+          <p className="text-base text-muted-foreground leading-relaxed max-w-2xl">
             Paramétrez l'épreuve, définissez le code surveillant de salle, la liste blanche d'URLs et
             exportez votre fichier <code className="font-mono text-xs text-foreground">.agoraexam</code> signé Ed25519 ainsi que la <code className="font-mono text-xs text-foreground">ConfigKey</code> Moodle.
           </p>

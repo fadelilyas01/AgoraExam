@@ -1332,7 +1332,7 @@ export default function App() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-xs sm:text-sm font-bold tracking-tight text-foreground">
-                AgoraExam <span className="font-mono text-primary">• UQO</span>
+                AgoraExam
               </span>
               {isTauri ? (
                 <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] sm:text-xs font-mono font-semibold text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5 whitespace-nowrap">
@@ -1347,8 +1347,8 @@ export default function App() {
               )}
             </div>
             <p className="text-[11px] text-muted-foreground hidden sm:block truncate">
-              {activeExamConfig?.examTitle || "Algorithmique et structures de données — UQO"} •{" "}
-              {activeExamConfig?.examCode || "INF4183"} • moodle.uqo.ca
+              {activeExamConfig?.examTitle || "Algorithmique et structures de données"} •{" "}
+              {activeExamConfig?.examCode || "ALG402"} • Session Moodle
             </p>
           </div>
         </div>

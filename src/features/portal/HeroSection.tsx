@@ -100,19 +100,19 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:items-center">
           {/* Colonne gauche : Message éditorial & Hiérarchie stricte */}
           <div className="lg:col-span-6 space-y-6 animate-fade-in-up">
-            <div className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-              <span>Université du Québec en Outaouais • Compatible Moodle UQO</span>
+            <div className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground">
+              <span className="h-2 w-2 rounded-full bg-primary" />
+              <span>Navigateur d'examen autonome • Open Source • Compatible Moodle</span>
             </div>
 
-            <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
-              Le navigateur d'examen souverain aux couleurs de l'UQO.
+            <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl lg:text-[44px] lg:leading-[1.12]">
+              Le navigateur d'examen souverain, sans aucun serveur distant.
             </h1>
 
-            <p className="max-w-xl text-base leading-relaxed text-muted-foreground">
-              AgoraExam verrouille le poste candidat en mode Kiosk natif, se connecte directement à{" "}
-              <span className="font-mono text-sm text-foreground">moodle.uqo.ca</span> et exécute
-              les contrôles d'intégrité intégralement en local — zéro serveur distant, zéro
+            <p className="max-w-xl text-base sm:text-[17px] leading-relaxed text-muted-foreground">
+              AgoraExam verrouille le poste candidat en mode Kiosk natif, se connecte directement à
+              votre plateforme <span className="font-semibold text-foreground">Moodle</span> et
+              exécute les contrôles d'intégrité intégralement en local — zéro serveur distant, zéro
               abonnement, conformité Loi 25 & RGPD.
             </p>
 
@@ -140,12 +140,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               )}
             </div>
 
-            <p className="text-xs text-muted-foreground font-mono">
+            <p className="text-sm text-muted-foreground font-sans">
               {osCta.sub} •{" "}
               <button
                 type="button"
                 onClick={() => onSelectTab("verify")}
-                className="underline decoration-border underline-offset-4 hover:text-foreground"
+                className="font-semibold text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary"
               >
                 Vérifier un reçu d'examen
               </button>
@@ -160,7 +160,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 <div className="flex items-center gap-2.5">
                   <AgoraExamLogo size={18} />
                   <span className="text-xs font-medium text-foreground">
-                    Session Verrouillée — moodle.uqo.ca
+                    Session Verrouillée — Moodle
                   </span>
                 </div>
                 <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
@@ -263,14 +263,14 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
         </div>
 
-        {/* Bandeau métriques clés — Grille stricte & tabular-nums */}
+        {/* Bandeau métriques clés — Sans-serif net & tabular-nums */}
         <div className="mt-16 grid grid-cols-2 gap-6 border-t border-border pt-10 sm:grid-cols-4">
           {KEY_METRICS.map((m) => (
             <div key={m.label} className="space-y-1">
-              <div className="font-mono text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+              <div className="font-sans text-2xl sm:text-3xl font-bold tracking-tight text-foreground tabular-nums">
                 {m.value}
               </div>
-              <div className="text-xs text-muted-foreground">{m.label}</div>
+              <div className="text-sm font-medium text-muted-foreground">{m.label}</div>
             </div>
           ))}
         </div>
