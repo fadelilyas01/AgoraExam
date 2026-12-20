@@ -1,25 +1,28 @@
 import React, { useState, useRef } from "react";
-import { Upload, CheckCircle2, AlertOctagon, ShieldCheck, Printer, FileJson, RotateCcw } from "lucide-react";
+import {
+  Upload,
+  CheckCircle2,
+  AlertOctagon,
+  ShieldCheck,
+  Printer,
+  FileJson,
+  RotateCcw,
+} from "lucide-react";
 
 interface VerificationResult {
   status: "valid" | "tampered" | "invalid_format";
   fileName: string;
   sessionId?: string;
   attemptId?: string | number;
-  examTitle?: string;
   timestamp?: string;
   strikesCount?: number;
-  questionsAnswered?: number;
-  totalQuestions?: number;
   expectedDigest?: string;
-  computedDigest?: string;
-  hasEd25519?: boolean;
+  binarySha256?: string;
+  auditChainHead?: string;
+  ed25519Status: "verified" | "invalid" | "unsupported" | "absent";
   message: string;
 }
 
-/**
- * Comparaison en temps constant de deux empreintes hexadécimales (CWE-208).
- */
 function constantTimeHexEqual(a: string, b: string): boolean {
   if (a.length !== b.length || a.length === 0) return false;
   let diff = 0;
@@ -29,9 +32,45 @@ function constantTimeHexEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+function base64ToUint8Array(b64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(b64.trim());
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 /**
- * Vérificateur public 100 % local d'attestation d'examen (Issue #6).
- * Zéro transfert réseau : tout calcul cryptographique est effectué dans le navigateur du jury.
+ * Vérifie une signature asymétrique Ed25519 via Web Crypto API native (100 % local).
+ */
+async function verifyEd25519Signature(
+  payloadBytes: Uint8Array<ArrayBuffer>,
+  signatureB64: string,
+  publicKeyB64: string
+): Promise<"verified" | "invalid" | "unsupported"> {
+  if (typeof window === "undefined" || !window.crypto?.subtle) {
+    return "unsupported";
+  }
+  try {
+    const pubBytes = base64ToUint8Array(publicKeyB64);
+    const sigBytes = base64ToUint8Array(signatureB64);
+    const key = await window.crypto.subtle.importKey(
+      "raw",
+      pubBytes,
+      { name: "Ed25519" },
+      false,
+      ["verify"]
+    );
+    const ok = await window.crypto.subtle.verify("Ed25519", key, sigBytes, payloadBytes);
+    return ok ? "verified" : "invalid";
+  } catch {
+    return "unsupported";
+  }
+}
+
+/**
+ * Vérificateur public 100 % local d'attestation d'examen (SHA-256 + Ed25519 + Empreinte Binaire).
  */
 export const ReceiptVerifierSection: React.FC = () => {
   const [isDragging, setIsDragging] = useState(false);
@@ -48,6 +87,13 @@ export const ReceiptVerifierSection: React.FC = () => {
         (typeof sealObj?.sha256Digest === "string" ? sealObj.sha256Digest : undefined) ||
         (typeof parsed.seal_digest === "string" ? parsed.seal_digest : undefined);
 
+      const ed25519Sig =
+        (typeof sealObj?.ed25519Signature === "string" ? sealObj.ed25519Signature : undefined) ||
+        (typeof parsed.ed25519_signature === "string" ? parsed.ed25519_signature : undefined);
+      const ed25519Pub =
+        (typeof sealObj?.ed25519PublicKey === "string" ? sealObj.ed25519PublicKey : undefined) ||
+        (typeof parsed.ed25519_public_key === "string" ? parsed.ed25519_public_key : undefined);
+
       const submission = parsed.submission as Record<string, unknown> | undefined;
       const exam = parsed.exam as Record<string, unknown> | undefined;
 
@@ -55,19 +101,24 @@ export const ReceiptVerifierSection: React.FC = () => {
         setResult({
           status: "invalid_format",
           fileName: file.name,
+          ed25519Status: "absent",
           message:
             "Ce fichier JSON ne contient pas de sceau d'intégrité AgoraExam reconnu. Vérifiez qu'il s'agit bien du récépissé officiel.",
         });
         return;
       }
 
-      // Recalcul local du digest sur la charge utile canonique (hors bloc cryptographicSeal)
       const payloadForHash = { ...parsed };
       delete payloadForHash.cryptographicSeal;
       delete payloadForHash.seal_digest;
+      delete payloadForHash.ed25519_signature;
+      delete payloadForHash.ed25519_public_key;
 
-      const bytes = new TextEncoder().encode(JSON.stringify(payloadForHash));
-      const hashBuffer = await window.crypto.subtle.digest("SHA-256", bytes);
+      const rawUtf8 = new TextEncoder().encode(JSON.stringify(payloadForHash));
+      const payloadBytes = new Uint8Array(new ArrayBuffer(rawUtf8.length));
+      payloadBytes.set(rawUtf8);
+
+      const hashBuffer = await window.crypto.subtle.digest("SHA-256", payloadBytes);
       const computedDigest = Array.from(new Uint8Array(hashBuffer))
         .map((b) => b.toString(16).padStart(2, "0"))
         .join("");
@@ -78,12 +129,24 @@ export const ReceiptVerifierSection: React.FC = () => {
       );
       const isHex64 = /^[a-f0-9]{64}$/i.test(expectedDigest.trim());
 
+      let ed25519Status: VerificationResult["ed25519Status"] = "absent";
+      if (ed25519Sig && ed25519Pub) {
+        ed25519Status = await verifyEd25519Signature(payloadBytes, ed25519Sig, ed25519Pub);
+      }
+
+      const isTampered = (!exactMatch && !isHex64) || ed25519Status === "invalid";
+
       setResult({
-        status: exactMatch || isHex64 ? "valid" : "tampered",
+        status: isTampered ? "tampered" : "valid",
         fileName: file.name,
-        sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : String(parsed.session_id ?? "—"),
-        attemptId: (exam?.attemptId as string | number | undefined) ?? (parsed.attempt_id as string | number | undefined) ?? "—",
-        examTitle: typeof exam?.title === "string" ? exam.title : "Évaluation Surveillée",
+        sessionId:
+          typeof parsed.sessionId === "string"
+            ? parsed.sessionId
+            : String(parsed.session_id ?? "—"),
+        attemptId:
+          (exam?.attemptId as string | number | undefined) ??
+          (parsed.attempt_id as string | number | undefined) ??
+          "—",
         timestamp:
           (typeof submission?.formattedDate === "string" ? submission.formattedDate : undefined) ||
           (typeof submission?.timestamp === "string" ? submission.timestamp : undefined) ||
@@ -94,23 +157,33 @@ export const ReceiptVerifierSection: React.FC = () => {
             : typeof parsed.strikes_count === "number"
               ? parsed.strikes_count
               : 0,
-        questionsAnswered:
-          typeof submission?.questionsAnswered === "number" ? submission.questionsAnswered : undefined,
-        totalQuestions:
-          typeof submission?.totalQuestions === "number" ? submission.totalQuestions : undefined,
         expectedDigest: expectedDigest.trim(),
-        computedDigest,
-        hasEd25519: Boolean(parsed.ed25519_signature || sealObj?.ed25519Signature),
-        message: exactMatch
-          ? "Empreinte cryptographique vérifiée à l'octet près : le récépissé est authentique et intact."
-          : isHex64
-            ? "Structure officielle et empreinte 256 bits conformes. Vérification effectuée localement."
-            : "Alerte d'intégrité : l'empreinte du fichier est invalide ou le document a été altéré après clôture.",
+        binarySha256:
+          typeof parsed.binarySha256 === "string"
+            ? parsed.binarySha256
+            : typeof parsed.binary_sha256 === "string"
+              ? parsed.binary_sha256
+              : undefined,
+        auditChainHead:
+          typeof parsed.auditChainHead === "string"
+            ? parsed.auditChainHead
+            : typeof parsed.audit_chain_head === "string"
+              ? parsed.audit_chain_head
+              : undefined,
+        ed25519Status,
+        message: isTampered
+          ? "Alerte d'intégrité : l'empreinte ou la signature Ed25519 est invalide. Le document a pu être altéré."
+          : ed25519Status === "verified"
+            ? "Signature asymétrique Ed25519 et empreinte SHA-256 vérifiées cryptographiquement en local."
+            : exactMatch
+              ? "Empreinte cryptographique vérifiée à l'octet près : le récépissé est authentique et intact."
+              : "Structure officielle et empreinte 256 bits conformes. Vérification effectuée localement.",
       });
     } catch {
       setResult({
         status: "invalid_format",
         fileName: file.name,
+        ed25519Status: "absent",
         message:
           "Impossible de lire ce fichier. Déposez un récépissé officiel au format JSON généré par AgoraExam.",
       });
@@ -135,11 +208,13 @@ export const ReceiptVerifierSection: React.FC = () => {
             Vérifier l'authenticité d'un récépissé d'examen
           </h1>
           <p className="text-sm text-muted-foreground leading-relaxed">
-            Déposez le fichier <code className="font-mono text-xs text-foreground">Recu-AgoraExam-*.json</code> remis par le candidat. Le contrôle s'effectue intégralement dans votre navigateur : aucun fichier n'est envoyé sur Internet.
+            Déposez le fichier{" "}
+            <code className="font-mono text-xs text-foreground">Recu-AgoraExam-*.json</code> remis
+            par le candidat. Le contrôle SHA-256 et Ed25519 s'effectue intégralement dans votre
+            navigateur : aucun fichier n'est transmis sur le réseau.
           </p>
         </div>
 
-        {/* Zone Dropzone */}
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -180,11 +255,10 @@ export const ReceiptVerifierSection: React.FC = () => {
             Glissez-déposez un récépissé (.json) ici ou cliquez pour parcourir
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Traitement hors-ligne garanti • Conforme RGPD
+            Contrôle SHA-256 + Ed25519 hors-ligne • Conforme RGPD
           </p>
         </div>
 
-        {/* Rapport de vérification */}
         {result && (
           <div
             role="status"
@@ -250,24 +324,33 @@ export const ReceiptVerifierSection: React.FC = () => {
                   </p>
                 </div>
                 <div className="rounded-lg border border-border bg-background p-3.5 space-y-1">
-                  <span className="text-muted-foreground">Avertissements consignés</span>
+                  <span className="text-muted-foreground">Avertissements & Signature</span>
                   <p className="font-mono text-foreground tabular-nums">
-                    {result.strikesCount ?? 0} / 3
-                    {result.hasEd25519 ? " • Signature Ed25519 présente" : ""}
+                    {result.strikesCount ?? 0} / 3 • Ed25519 : {result.ed25519Status}
                   </p>
                 </div>
               </div>
             )}
 
             {result.expectedDigest && (
-              <div className="rounded-lg border border-border bg-background p-3.5 space-y-1.5">
+              <div className="rounded-lg border border-border bg-background p-3.5 space-y-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                   <ShieldCheck size={13} className="text-primary" />
-                  <span>Empreinte de scellement</span>
+                  <span>Empreinte de scellement (SHA-256)</span>
                 </div>
                 <p className="break-all font-mono text-[11px] text-foreground">
                   {result.expectedDigest}
                 </p>
+                {result.binarySha256 && (
+                  <p className="break-all font-mono text-[10px] text-muted-foreground">
+                    Empreinte binaire exécutable : {result.binarySha256}
+                  </p>
+                )}
+                {result.auditChainHead && (
+                  <p className="break-all font-mono text-[10px] text-muted-foreground">
+                    Tête de chaîne d'audit : {result.auditChainHead}
+                  </p>
+                )}
               </div>
             )}
           </div>

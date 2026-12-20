@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   security-scan:
-    name: Security, Tests & Build Gate
+    name: Security & Vulnerability Scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -35,8 +35,32 @@ jobs:
       - name: Dependency Security Audit (Zero-Tolerance)
         run: npm audit
 
-      - name: Run Frontend Unit Tests
+      - name: Run Frontend Unit & Component Tests
         run: npm test
 
       - name: TypeScript TypeCheck & Production Build
         run: npm run build
+
+  rust-security-tests:
+    name: Rust Security Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux Tauri system deps
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
+
+      - name: Run Rust Unit & Security Tests
+        working-directory: src-tauri
+        run: cargo test --lib

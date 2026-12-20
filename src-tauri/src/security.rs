@@ -66,6 +66,25 @@ pub fn auditer_proxy_mitm() -> (bool, Option<String>) {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(output) = std::process::Command::new("scutil")
+            .args(["--proxy"])
+            .output()
+        {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if stdout.contains("HTTPEnable : 1") || stdout.contains("HTTPSEnable : 1") {
+                return (
+                    true,
+                    Some(
+                        "Un proxy réseau macOS est actif. Désactivez le proxy dans Réglages Système > Réseau."
+                            .to_string(),
+                    ),
+                );
+            }
+        }
+    }
+
     (false, None)
 }
 
