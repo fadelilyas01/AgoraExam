@@ -155,11 +155,14 @@ pub fn purger_presse_papier(_app: &AppHandle) {
     }
 }
 
-/// Lance le Watchdog natif avec récepteur de contrôle, détection HDMI à chaud et anti-spam (cooldown 10s)
+/// Lance le Watchdog natif avec contrôle multi-écrans, anti-programmes indépendants et anti-fraude horloge
 pub fn demarrer_watchdog_kiosk(app: AppHandle, mut rx: watch::Receiver<bool>) {
     tauri::async_runtime::spawn(async move {
-        tracing::info!("Watchdog Kiosk natif initialisé.");
+        tracing::info!("Watchdog Kiosk Zero-Trust initialisé.");
         let mut last_monitor_alert: Option<Instant> = None;
+        let mut last_process_scan: Instant = Instant::now();
+        let mut last_spawn_alert: Option<Instant> = None;
+        let mut last_clock_alert: Option<Instant> = None;
         let alert_cooldown = Duration::from_secs(10);
 
         loop {
@@ -168,6 +171,8 @@ pub fn demarrer_watchdog_kiosk(app: AppHandle, mut rx: watch::Receiver<bool>) {
             let is_locked = *rx.borrow();
             if !is_locked {
                 last_monitor_alert = None;
+                last_spawn_alert = None;
+                last_clock_alert = None;
                 if rx.changed().await.is_err() {
                     break;
                 }
@@ -215,10 +220,61 @@ pub fn demarrer_watchdog_kiosk(app: AppHandle, mut rx: watch::Receiver<bool>) {
                         last_monitor_alert = None;
                     }
                 }
+
+                // Scan Zero-Trust toutes les 3 secondes : nouveaux programmes indépendants + dérive horloge
+                if last_process_scan.elapsed() >= Duration::from_secs(3) {
+                    last_process_scan = Instant::now();
+                    if let Some(state) = app.try_state::<crate::state::ExamState>() {
+                        let spawns = state.detect_unexpected_process_spawns();
+                        if !spawns.is_empty() {
+                            let should_emit = match last_spawn_alert {
+                                Some(last) => last.elapsed() >= Duration::from_secs(15),
+                                None => true,
+                            };
+                            if should_emit {
+                                last_spawn_alert = Some(Instant::now());
+                                let names: Vec<String> =
+                                    spawns.iter().take(3).map(|s| s.name.clone()).collect();
+                                tracing::warn!(
+                                    processes = ?names,
+                                    "ALERTE ZERO-TRUST : Programme indépendant lancé pendant l'examen."
+                                );
+                                let _ = window.emit(
+                                    "security_violation",
+                                    format!(
+                                        "Programme indépendant détecté pendant l'épreuve : {}",
+                                        names.join(", ")
+                                    ),
+                                );
+                            }
+                        }
+
+                        let (drift, tampered) = crate::security::verifier_derive_horloge(
+                            state.boot_instant,
+                            state.start_time,
+                        );
+                        if tampered {
+                            let should_emit = match last_clock_alert {
+                                Some(last) => last.elapsed() >= Duration::from_secs(20),
+                                None => true,
+                            };
+                            if should_emit {
+                                last_clock_alert = Some(Instant::now());
+                                let _ = window.emit(
+                                    "security_violation",
+                                    format!(
+                                        "Modification d'horloge système détectée (dérive de {}s)",
+                                        drift
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        tracing::info!("Watchdog Kiosk natif arrêté proprement.");
+        tracing::info!("Watchdog Kiosk Zero-Trust arrêté proprement.");
     });
 }
 

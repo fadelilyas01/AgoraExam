@@ -1,4 +1,5 @@
 use crate::models::{ExamMetadata, InfractionRecord, MoodleSessionVault};
+use crate::process_guard::{DetectedProcessInfo, ProcessBaseline};
 use ed25519_dalek::{Signature, Signer, SigningKey};
 use rand::rngs::OsRng;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -50,6 +51,8 @@ pub struct ExamState {
     pub http_client: reqwest::Client,
     /// Rate-limiter pour le code PIN (3 tentatives max, verrouillage 60s)
     pub pin_rate_limiter: Mutex<PinRateLimiter>,
+    /// Snapshot Zero-Trust des processus autorisés au démarrage de l'examen
+    pub process_baseline: Mutex<Option<ProcessBaseline>>,
 }
 
 impl Default for ExamState {
@@ -98,11 +101,29 @@ impl Default for ExamState {
             watchdog_receiver: rx,
             http_client: client,
             pin_rate_limiter: Mutex::new(PinRateLimiter::default()),
+            process_baseline: Mutex::new(None),
         }
     }
 }
 
 impl ExamState {
+    /// Capture le snapshot de référence des processus au verrouillage de l'examen
+    pub fn capture_process_baseline(&self) {
+        let baseline = ProcessBaseline::capture();
+        if let Ok(mut guard) = self.process_baseline.lock() {
+            *guard = Some(baseline);
+        }
+    }
+
+    /// Vérifie si de nouveaux programmes indépendants ont été lancés pendant la session
+    pub fn detect_unexpected_process_spawns(&self) -> Vec<DetectedProcessInfo> {
+        self.process_baseline
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|b| b.detect_unexpected_spawns()))
+            .unwrap_or_default()
+    }
+
     /// Active ou désactive le verrouillage d'examen et réveille le watchdog
     pub fn set_locked(&self, locked: bool) {
         self.is_locked.store(locked, Ordering::SeqCst);

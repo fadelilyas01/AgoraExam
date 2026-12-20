@@ -6,6 +6,7 @@ pub mod evidence;
 pub mod kiosk;
 pub mod models;
 pub mod moodle;
+pub mod process_guard;
 pub mod security;
 pub mod state;
 
@@ -32,10 +33,29 @@ async fn verifier_materiel(app: AppHandle) -> Result<HardwareCheckResult, Procto
     kiosk::verifier_ecrans_physiques(&app)
 }
 
-/// Audite les processus actifs de l'OS (contrôle à distance, capture d'écran, machine virtuelle)
+/// Audite les processus actifs (liste noire + moteurs de scripts + chemins utilisateur suspects + VM)
 #[tauri::command]
 async fn verifier_processus_interdits() -> Result<ProcessAuditResult, ProctorError> {
-    tokio::task::spawn_blocking(kiosk::auditer_processus_systeme)
+    let report = tokio::task::spawn_blocking(process_guard::auditer_programmes_independants)
+        .await
+        .map_err(|_| ProctorError::WindowError)?;
+
+    Ok(ProcessAuditResult {
+        is_clean: report.is_clean,
+        detected_apps: report
+            .blocked_processes
+            .into_iter()
+            .map(|p| format!("{} ({})", p.name, p.reason))
+            .collect(),
+        vm_suspected: report.vm_suspected,
+        message: report.message,
+    })
+}
+
+/// Ferme proprement les applications incompatibles avec l'accord explicite de l'étudiant (UX 1-clic Mac/Windows)
+#[tauri::command]
+async fn fermer_processus_incompatibles() -> Result<usize, ProctorError> {
+    tokio::task::spawn_blocking(process_guard::fermer_applications_incompatibles)
         .await
         .map_err(|_| ProctorError::WindowError)
 }
@@ -108,17 +128,18 @@ async fn charger_config_signee(
     Ok(config_key)
 }
 
-/// Verrouille l'application en mode Kiosk au démarrage effectif de l'examen et purge le presse-papier
+/// Verrouille l'application en mode Kiosk, capture la baseline processus Zero-Trust et purge le presse-papier
 #[tauri::command]
 #[tracing::instrument(skip(app, state))]
 async fn verrouiller_examen(
     app: AppHandle,
     state: tauri::State<'_, ExamState>,
 ) -> Result<(), ProctorError> {
+    state.capture_process_baseline();
     state.set_locked(true);
     kiosk::appliquer_confinement_fenetre(&app)?;
     kiosk::purger_presse_papier(&app);
-    tracing::info!("Examen démarré : Mode Kiosk renforcé, presse-papier purgé et watchdog actif.");
+    tracing::info!("Examen démarré : Mode Kiosk renforcé, baseline processus capturée et watchdog actif.");
     Ok(())
 }
 
@@ -499,6 +520,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             verifier_materiel,
             verifier_processus_interdits,
+            fermer_processus_incompatibles,
             verifier_posture_securite,
             charger_config_signee,
             verrouiller_examen,

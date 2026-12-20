@@ -57,6 +57,7 @@ export function PreFlightCheck({
   const [agreed, setAgreed] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<"check" | "privacy">("check");
   const [isSimulatedStream, setIsSimulatedStream] = useState<boolean>(false);
+  const [isClosingApps, setIsClosingApps] = useState<boolean>(false);
   const [processAudit, setProcessAudit] = useState<ProcessAuditResult>({
     is_clean: true,
     detected_apps: [],
@@ -813,6 +814,38 @@ export function PreFlightCheck({
               <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-zinc-300">
                 {processAudit.message}
               </p>
+              {isTauri && !processAudit.is_clean && processAudit.detected_apps.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isClosingApps}
+                    onClick={async () => {
+                      if (isClosingApps) return;
+                      setIsClosingApps(true);
+                      try {
+                        await invoke<number>("fermer_processus_incompatibles");
+                        const raw = await invoke<unknown>("verifier_processus_interdits");
+                        const parsed = ProcessAuditResultSchema.safeParse(raw);
+                        if (parsed.success) {
+                          setProcessAudit(parsed.data);
+                        }
+                      } catch {
+                        // L'étudiant peut fermer manuellement si l'OS refuse
+                      } finally {
+                        setIsClosingApps(false);
+                      }
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-rose-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-600 disabled:opacity-50 transition-colors"
+                  >
+                    <RefreshCw size={13} className={isClosingApps ? "animate-spin" : ""} />
+                    <span>
+                      {isClosingApps
+                        ? "Fermeture en cours..."
+                        : "Fermer ces applications automatiquement"}
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Zone de Cadrage Vidéo & Viseur Optique */}
