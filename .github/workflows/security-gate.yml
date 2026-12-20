@@ -69,9 +69,14 @@ jobs:
         working-directory: src-tauri
         shell: bash
         run: |
-          set -o pipefail
-          if ! cargo test --lib -- --nocapture 2>&1 | tee rust-test.log; then
-            ERR_SUMMARY=$(grep -E "error(\[E[0-9]+\])?:|FAILED|panicked at|--> src/" rust-test.log | head -n 12 | tr '\n' ' ')
+          set +e +o pipefail
+          cargo test --lib -- --nocapture 2>&1 | tee rust-test.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            ERR_SUMMARY=$(grep -E "error(\[E[0-9]+\])?:|FAILED|panicked at|--> src/" rust-test.log | head -n 10 | tr '\n' ' ' || true)
+            if [ -z "$ERR_SUMMARY" ]; then
+              ERR_SUMMARY=$(tail -n 15 rust-test.log | tr '\n' ' ' || true)
+            fi
             echo "::error title=Rust Test Failure::${ERR_SUMMARY}"
-            exit 1
+            exit "$STATUS"
           fi
