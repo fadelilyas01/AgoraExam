@@ -746,7 +746,7 @@ pub fn run() {
                 let public_view = DsiPolicyPublicView::from(&dsi);
                 if let Ok(mut guard) = state.dsi_policy.write() {
                     *guard = Some(public_view);
-                }
+                };
             }
 
             // Capture d'un fichier .agoraexam ou d'un lien agoraexam:// passé au lancement OS
