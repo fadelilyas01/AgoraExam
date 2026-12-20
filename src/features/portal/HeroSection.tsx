@@ -13,11 +13,13 @@ import {
 } from "lucide-react";
 import { WindowsLogo, AppleLogo, LinuxLogo, AgoraExamLogo } from "../../components/Logos";
 import { DetectedOS, PortalTab } from "./types";
+import { PortalTranslations } from "../../i18n/translations";
 
 interface HeroSectionProps {
   detectedOS: DetectedOS;
   onSelectTab: (tab: PortalTab) => void;
   onLaunchApp?: () => void;
+  t: PortalTranslations;
 }
 
 const OS_CTA_META: Record<DetectedOS, { label: string; sub: string; icon: React.ReactNode }> = {
@@ -38,17 +40,11 @@ const OS_CTA_META: Record<DetectedOS, { label: string; sub: string; icon: React.
   },
 };
 
-const KEY_METRICS = [
-  { value: "0", label: "Serveur distant requis" },
-  { value: "100%", label: "Exécution locale sur le poste" },
-  { value: "3 OS", label: "Windows, macOS & Linux" },
-  { value: "Ed25519", label: "Reçus scellés hors-ligne" },
-];
-
 export const HeroSection: React.FC<HeroSectionProps> = ({
   detectedOS,
   onSelectTab,
   onLaunchApp,
+  t,
 }) => {
   const [camActive, setCamActive] = useState(false);
   const [camError, setCamError] = useState<string | null>(null);
@@ -102,18 +98,15 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <div className="lg:col-span-6 space-y-6 animate-fade-in-up">
             <div className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground">
               <span className="h-2 w-2 rounded-full bg-primary" />
-              <span>Navigateur d'examen autonome • Open Source • Compatible Moodle</span>
+              <span>{t.hero.badge}</span>
             </div>
 
             <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl lg:text-[44px] lg:leading-[1.12]">
-              Le navigateur d'examen souverain, sans aucun serveur distant.
+              {t.hero.title}
             </h1>
 
             <p className="max-w-xl text-base sm:text-[17px] leading-relaxed text-muted-foreground">
-              AgoraExam verrouille le poste candidat en mode Kiosk natif, se connecte directement à
-              votre plateforme <span className="font-semibold text-foreground">Moodle</span> et
-              exécute les contrôles d'intégrité intégralement en local — zéro serveur distant, zéro
-              abonnement, conformité Loi 25 & RGPD.
+              {t.hero.subtitle}
             </p>
 
             {/* Actions : 1 Primaire + 1 Secondaire */}
@@ -135,7 +128,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   className="interactive-button inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md border border-border bg-card px-5 py-2.5 text-sm font-medium text-foreground hover:bg-muted"
                 >
                   <Play size={14} />
-                  <span>Tester le sas en direct</span>
+                  <span>{t.hero.testCta}</span>
                 </button>
               )}
             </div>
@@ -147,7 +140,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 onClick={() => onSelectTab("verify")}
                 className="font-semibold text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary"
               >
-                Vérifier un reçu d'examen
+                {t.hero.verifyLink}
               </button>
             </p>
           </div>
@@ -265,7 +258,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
         {/* Bandeau métriques clés — Sans-serif net & tabular-nums */}
         <div className="mt-16 grid grid-cols-2 gap-6 border-t border-border pt-10 sm:grid-cols-4">
-          {KEY_METRICS.map((m) => (
+          {t.hero.metrics.map((m) => (
             <div key={m.label} className="space-y-1">
               <div className="font-sans text-2xl sm:text-3xl font-bold tracking-tight text-foreground tabular-nums">
                 {m.value}

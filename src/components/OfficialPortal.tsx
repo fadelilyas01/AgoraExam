@@ -2,6 +2,7 @@ import { useState, useEffect, lazy, Suspense } from "react";
 import { AgoraExamLogo, GitHubLogo } from "./Logos";
 import { ViewLoadingSkeleton } from "./ui/Skeleton";
 import { useAccessibility } from "../hooks/useAccessibility";
+import { useLocale } from "../hooks/useLocale";
 import { PortalNavbar } from "../features/portal/PortalNavbar";
 import { HeroSection } from "../features/portal/HeroSection";
 import { ArchitectureSection } from "../features/portal/ArchitectureSection";
@@ -31,6 +32,7 @@ interface OfficialPortalProps {
 export function OfficialPortal({ initialTab = "home", onLaunchApp }: OfficialPortalProps) {
   const [activeTab, setActiveTab] = useState<PortalTab>(initialTab);
   const { settings: a11ySettings, updateSettings: updateA11y } = useAccessibility();
+  const { locale, toggleLocale, t } = useLocale();
   const detectedOS = detectUserOS();
 
   useEffect(() => {
@@ -61,6 +63,9 @@ export function OfficialPortal({ initialTab = "home", onLaunchApp }: OfficialPor
         onLaunchApp={onLaunchApp}
         a11ySettings={a11ySettings}
         onUpdateA11y={updateA11y}
+        locale={locale}
+        onToggleLocale={toggleLocale}
+        t={t}
       />
 
       <main className="flex-1">
@@ -70,6 +75,7 @@ export function OfficialPortal({ initialTab = "home", onLaunchApp }: OfficialPor
               detectedOS={detectedOS}
               onSelectTab={handleSelectTab}
               onLaunchApp={onLaunchApp}
+              t={t}
             />
             <ArchitectureSection />
           </>
@@ -99,9 +105,7 @@ export function OfficialPortal({ initialTab = "home", onLaunchApp }: OfficialPor
             <AgoraExamLogo size={24} />
             <div>
               <p className="text-sm font-bold text-foreground">AgoraExam</p>
-              <p className="text-xs text-muted-foreground">
-                Navigateur d'examen autonome sans serveur distant • Open Source MIT
-              </p>
+              <p className="text-xs text-muted-foreground">{t.footer.tagline}</p>
             </div>
           </div>
 
