@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Menu, X, ArrowUpRight, Sun, Moon, Contrast } from "lucide-react";
 import { AgoraExamLogo, GitHubLogo } from "../../components/Logos";
 import { AccessibilitySettings, ThemeMode } from "../../types/exam";
+import { Locale, PortalTranslations } from "../../i18n/translations";
 import { PortalTab } from "./types";
 
 interface PortalNavbarProps {
@@ -10,15 +11,10 @@ interface PortalNavbarProps {
   onLaunchApp?: () => void;
   a11ySettings: AccessibilitySettings;
   onUpdateA11y: (patch: Partial<AccessibilitySettings>) => void;
+  locale: Locale;
+  onToggleLocale: () => void;
+  t: PortalTranslations;
 }
-
-const NAV_ITEMS: { id: PortalTab; label: string }[] = [
-  { id: "home", label: "Aperçu" },
-  { id: "download", label: "Télécharger" },
-  { id: "verify", label: "Vérifier un reçu" },
-  { id: "docs", label: "Intégration" },
-  { id: "student", label: "Guide candidat" },
-];
 
 export const PortalNavbar: React.FC<PortalNavbarProps> = ({
   activeTab,
@@ -26,8 +22,19 @@ export const PortalNavbar: React.FC<PortalNavbarProps> = ({
   onLaunchApp,
   a11ySettings,
   onUpdateA11y,
+  locale,
+  onToggleLocale,
+  t,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const navItems: { id: PortalTab; label: string }[] = [
+    { id: "home", label: t.nav.home },
+    { id: "download", label: t.nav.download },
+    { id: "verify", label: t.nav.verify },
+    { id: "docs", label: t.nav.docs },
+    { id: "student", label: t.nav.student },
+  ];
 
   const handleSelect = (tab: PortalTab) => {
     onSelectTab(tab);
@@ -69,7 +76,7 @@ export const PortalNavbar: React.FC<PortalNavbarProps> = ({
           aria-label="Navigation principale"
           className="hidden md:flex items-center gap-1"
         >
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
               <button
@@ -95,8 +102,18 @@ export const PortalNavbar: React.FC<PortalNavbarProps> = ({
           })}
         </nav>
 
-        {/* Droite : 3 contrôles sobres et hiérarchisés */}
+        {/* Droite : Langue, Thème, GitHub & CTA */}
         <div className="hidden md:flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleLocale}
+            title={locale === "fr" ? "Switch to English" : "Passer en français"}
+            aria-label={locale === "fr" ? "Switch to English" : "Passer en français"}
+            className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-card px-2 text-xs font-bold uppercase text-foreground transition-colors hover:bg-muted"
+          >
+            {locale === "fr" ? "EN" : "FR"}
+          </button>
+
           <button
             type="button"
             onClick={cycleTheme}
@@ -128,7 +145,7 @@ export const PortalNavbar: React.FC<PortalNavbarProps> = ({
                 onClick={onLaunchApp}
                 className="interactive-button inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90"
               >
-                <span>Tester le sas</span>
+                <span>{t.nav.testGate}</span>
                 <ArrowUpRight size={13} />
               </button>
             </>
@@ -164,7 +181,7 @@ export const PortalNavbar: React.FC<PortalNavbarProps> = ({
       {mobileMenuOpen && (
         <div className="border-t border-border bg-card px-4 py-4 md:hidden animate-fade-in-up">
           <nav aria-label="Navigation mobile" className="flex flex-col gap-1">
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
                 <button
@@ -194,7 +211,7 @@ export const PortalNavbar: React.FC<PortalNavbarProps> = ({
                 }}
                 className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground"
               >
-                <span>Tester le sas d'examen</span>
+                <span>{t.nav.testGateMobile}</span>
                 <ArrowUpRight size={15} />
               </button>
             </div>

@@ -6,6 +6,7 @@ pub mod evidence;
 pub mod kiosk;
 pub mod models;
 pub mod moodle;
+pub mod policy_loader;
 pub mod process_guard;
 pub mod sandbox;
 pub mod security;
@@ -17,6 +18,7 @@ use models::{
     ExamMetadata, HardwareCheckResult, InfractionResult, ProcessAuditResult,
     ProctorAlertNotification, SealedReceiptResult, StrikeNotification,
 };
+use policy_loader::DsiPolicyPublicView;
 use security::SecurityPostureReport;
 use state::ExamState;
 use std::collections::HashMap;
@@ -131,6 +133,22 @@ async fn charger_config_signee(
     if let Ok(mut p) = state.policy.write() {
         *p = signed_config.payload.policy.clone();
     }
+
+    // Issue #21 : Enregistrer la liste blanche stricte des domaines autorisés
+    let mut domains: Vec<String> = Vec::new();
+    if let Ok(parsed) = reqwest::Url::parse(&safe_url) {
+        if let Some(h) = parsed.host_str() {
+            domains.push(h.to_lowercase());
+        }
+    }
+    for extra in &signed_config.payload.allowed_extra_urls {
+        if let Ok(parsed) = reqwest::Url::parse(extra.trim()) {
+            if let Some(h) = parsed.host_str() {
+                domains.push(h.to_lowercase());
+            }
+        }
+    }
+    state.set_allowed_domains(domains);
 
     let config_key = config_file::calculer_config_key_hash(
         &safe_url,
@@ -500,6 +518,23 @@ async fn sceller_resultats_examen(
     })
 }
 
+/// Retourne la politique DSI (GPO/MDM) chargée au démarrage sans exposer de secret (Issue #20)
+#[tauri::command]
+async fn charger_politique_dsi(
+    state: tauri::State<'_, ExamState>,
+) -> Result<Option<DsiPolicyPublicView>, ProctorError> {
+    Ok(state.dsi_policy.read().ok().and_then(|g| g.clone()))
+}
+
+/// Valide qu'une URL de navigation WebView appartient strictement à la liste blanche de l'épreuve (Issue #21)
+#[tauri::command]
+async fn valider_navigation_url(
+    state: tauri::State<'_, ExamState>,
+    url: String,
+) -> Result<bool, ProctorError> {
+    Ok(state.is_navigation_url_allowed(&url))
+}
+
 /// Retourne le contenu d'un fichier .agoraexam ou lien agoraexam:// reçu au lancement OS (double-clic / deep-link)
 #[tauri::command]
 async fn recuperer_lancement_initial(
@@ -685,11 +720,35 @@ pub fn run() {
             verifier_pin_surveillant,
             verifier_code_acces_examen,
             recuperer_lancement_initial,
+            charger_politique_dsi,
+            valider_navigation_url,
             sauvegarder_etat_reprise,
             charger_etat_reprise,
             effacer_etat_reprise
         ])
         .setup(|app| {
+            // Issue #20 : Chargement automatique d'une politique DSI locale (GPO/MDM) si présente
+            if let Some(dsi) = policy_loader::load_system_dsi_policy() {
+                let state = app.state::<ExamState>();
+                if let Some(ref pin_hash) = dsi.proctor_pin_argon2_hash {
+                    if !pin_hash.trim().is_empty() {
+                        state.set_proctor_pin_hash(pin_hash.clone());
+                    }
+                }
+                if let Some(ref pol) = dsi.default_policy {
+                    if let Ok(mut p) = state.policy.write() {
+                        *p = pol.clone();
+                    }
+                }
+                if !dsi.allowed_domains.is_empty() {
+                    state.set_allowed_domains(dsi.allowed_domains.clone());
+                }
+                let public_view = DsiPolicyPublicView::from(&dsi);
+                if let Ok(mut guard) = state.dsi_policy.write() {
+                    *guard = Some(public_view);
+                }
+            }
+
             // Capture d'un fichier .agoraexam ou d'un lien agoraexam:// passé au lancement OS
             if let Some(launch_arg) = std::env::args().skip(1).find(|a| {
                 a.starts_with("agoraexam://") || a.to_lowercase().ends_with(".agoraexam")

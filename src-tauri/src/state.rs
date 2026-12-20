@@ -1,4 +1,5 @@
 use crate::models::{ExamMetadata, InfractionRecord, MoodleSessionVault};
+use crate::policy_loader::DsiPolicyPublicView;
 use crate::process_guard::{DetectedProcessInfo, ProcessBaseline};
 use ed25519_dalek::{Signature, Signer, SigningKey};
 use rand::rngs::OsRng;
@@ -59,6 +60,10 @@ pub struct ExamState {
     pub process_baseline: Mutex<Option<ProcessBaseline>>,
     /// Configuration ou lien agoraexam:// reçu au lancement OS (double-clic .agoraexam / deep-link)
     pub initial_launch_arg: RwLock<Option<String>>,
+    /// Liste blanche des domaines HTTPS autorisés en navigation WebView (Issue #21)
+    pub allowed_domains: RwLock<Vec<String>>,
+    /// Vue publique de la politique DSI GPO/MDM chargée au boot (Issue #20)
+    pub dsi_policy: RwLock<Option<DsiPolicyPublicView>>,
 }
 
 impl Default for ExamState {
@@ -111,6 +116,8 @@ impl Default for ExamState {
             pin_rate_limiter: Mutex::new(PinRateLimiter::default()),
             process_baseline: Mutex::new(None),
             initial_launch_arg: RwLock::new(None),
+            allowed_domains: RwLock::new(Vec::new()),
+            dsi_policy: RwLock::new(None),
         }
     }
 }
@@ -131,6 +138,43 @@ impl ExamState {
             .ok()
             .and_then(|guard| guard.as_ref().map(|b| b.detect_unexpected_spawns()))
             .unwrap_or_default()
+    }
+
+    /// Enregistre la liste blanche des domaines autorisés en navigation WebView (Issue #21)
+    pub fn set_allowed_domains(&self, domains: Vec<String>) {
+        let normalized: Vec<String> = domains
+            .into_iter()
+            .map(|d| d.trim().to_lowercase())
+            .filter(|d| !d.is_empty())
+            .collect();
+        if let Ok(mut guard) = self.allowed_domains.write() {
+            *guard = normalized;
+        }
+    }
+
+    /// Vérifie si une URL cible est autorisée par la whitelist stricte de l'examen (HTTPS obligatoire)
+    pub fn is_navigation_url_allowed(&self, url: &str) -> bool {
+        let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+            return false;
+        };
+        if parsed.scheme() != "https" {
+            return false;
+        }
+        let Some(host) = parsed.host_str() else {
+            return false;
+        };
+        let host_lower = host.to_lowercase();
+
+        let guard = match self.allowed_domains.read() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        if guard.is_empty() {
+            return false;
+        }
+        guard
+            .iter()
+            .any(|allowed| host_lower == *allowed || host_lower.ends_with(&format!(".{}", allowed)))
     }
 
     /// Active ou désactive le verrouillage d'examen et réveille le watchdog
