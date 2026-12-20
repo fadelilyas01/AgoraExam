@@ -404,3 +404,32 @@ impl ExamState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_navigation_url_whitelist_strict_https() {
+        let state = ExamState::default();
+        // Liste vide => tout est bloqué par défaut (Fail-Secure)
+        assert!(!state.is_navigation_url_allowed("https://moodle.univ.edu/quiz"));
+
+        state.set_allowed_domains(vec![
+            "moodle.univ.edu".to_string(),
+            "docs.python.org".to_string(),
+        ]);
+
+        // Domaines et sous-domaines HTTPS autorisés
+        assert!(state.is_navigation_url_allowed("https://moodle.univ.edu/mod/quiz/attempt.php"));
+        assert!(state.is_navigation_url_allowed("https://sub.moodle.univ.edu/resource"));
+        assert!(state.is_navigation_url_allowed("https://docs.python.org/3/library/math.html"));
+
+        // HTTP non chiffré refusé
+        assert!(!state.is_navigation_url_allowed("http://moodle.univ.edu/quiz"));
+        // Domaines hors liste ou usurpation de suffixe refusés
+        assert!(!state.is_navigation_url_allowed("https://evil-moodle.univ.edu/"));
+        assert!(!state.is_navigation_url_allowed("https://chatgpt.com/"));
+        assert!(!state.is_navigation_url_allowed("javascript:alert(1)"));
+    }
+}

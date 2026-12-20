@@ -87,14 +87,14 @@ mod tests {
 
     #[test]
     fn test_parse_valid_dsi_policy_and_redact_pin() {
-        let json = r#"{
+        let json = r##"{
             "institution": "Université Demo",
             "institution_accent_hex": "#005F85",
             "default_policy": "hybrid",
             "allowed_domains": ["moodle.demo.edu", "docs.python.org"],
             "enforce_single_monitor": true,
             "proctor_pin_argon2_hash": "$argon2id$v=19$m=19456,t=2,p=1$secret"
-        }"#;
+        }"##;
         let parsed = parse_dsi_policy(json).expect("policy valide");
         assert_eq!(parsed.institution.as_deref(), Some("Université Demo"));
         assert_eq!(parsed.allowed_domains.len(), 2);
