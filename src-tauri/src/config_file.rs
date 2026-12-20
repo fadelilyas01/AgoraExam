@@ -24,6 +24,10 @@ pub struct AgoraExamConfigPayload {
     pub valid_from_iso: Option<String>,
     #[serde(default)]
     pub valid_until_iso: Option<String>,
+    #[serde(default)]
+    pub lms_type: Option<String>,
+    #[serde(default)]
+    pub institution_accent_hex: Option<String>,
 }
 
 /// Enveloppe signée Ed25519 d'un fichier .agoraexam
@@ -211,6 +215,8 @@ mod tests {
             allowed_extra_urls: vec!["https://docs.python.org/3/".into()],
             valid_from_iso: Some((now - chrono::Duration::minutes(10)).to_rfc3339()),
             valid_until_iso: Some((now + chrono::Duration::minutes(30)).to_rfc3339()),
+            lms_type: Some("moodle".into()),
+            institution_accent_hex: Some("#005F85".into()),
         };
 
         assert!(verifier_fenetre_horaire(&payload, now).is_ok());

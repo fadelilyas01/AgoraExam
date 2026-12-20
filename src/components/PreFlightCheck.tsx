@@ -20,8 +20,12 @@ import { ProcessAuditResult, ProcessAuditResultSchema } from "../types/exam";
 import { inspectWebcamIntegrity } from "../domain/webcamGuard";
 import { isValidAccessCodeHash, verifyExamAccessCode } from "../domain/accessCode";
 import { checkExamTimeWindow } from "../domain/examSchedule";
+import { applyInstitutionAccent } from "../domain/themeBranding";
 
 export interface LoadedExamConfig {
+  institution?: string;
+  institutionAccentHex?: string;
+  lmsType?: string;
   examCode?: string;
   examTitle?: string;
   moodleUrl?: string;
@@ -536,13 +540,21 @@ export function PreFlightCheck({
       try {
         if (text.startsWith("agoraexam://")) {
           const parsedUrl = new URL(text.replace("agoraexam://", "https://"));
+          const directUrl = parsedUrl.searchParams.get("url");
           const host = parsedUrl.searchParams.get("host");
           const quizId = parsedUrl.searchParams.get("quizid");
           const accessHash = parsedUrl.searchParams.get("access_hash");
           const urlPolicy = parsedUrl.searchParams.get("policy") as "hybrid" | "audit" | "strict" | null;
 
           if (urlPolicy && onPolicyChange) onPolicyChange(urlPolicy);
-          if (host) {
+          if (directUrl && directUrl.startsWith("https://")) {
+            const safeDirect = new URL(directUrl);
+            onConfigLoaded?.({
+              moodleUrl: directUrl,
+              examTitle: `Épreuve LMS (${safeDirect.hostname})`,
+            });
+            setLoadedConfigTitle(safeDirect.hostname);
+          } else if (host) {
             onConfigLoaded?.({
               moodleUrl: `https://${host}${quizId ? `/mod/quiz/view.php?id=${quizId}` : ""}`,
               examTitle: `Épreuve Moodle #${quizId || ""}`.trim(),
@@ -558,6 +570,9 @@ export function PreFlightCheck({
 
         const parsed = JSON.parse(text) as {
           payload?: {
+            institution?: string;
+            institution_accent_hex?: string | null;
+            lms_type?: string | null;
             exam_title?: string;
             exam_code?: string;
             allowed_moodle_url?: string;
@@ -593,7 +608,14 @@ export function PreFlightCheck({
           onPolicyChange(parsed.payload.policy);
         }
 
+        if (parsed.payload.institution_accent_hex) {
+          applyInstitutionAccent(parsed.payload.institution_accent_hex);
+        }
+
         onConfigLoaded?.({
+          institution: parsed.payload.institution,
+          institutionAccentHex: parsed.payload.institution_accent_hex || undefined,
+          lmsType: parsed.payload.lms_type || undefined,
           examCode: parsed.payload.exam_code,
           examTitle: parsed.payload.exam_title,
           moodleUrl: parsed.payload.allowed_moodle_url,

@@ -1099,17 +1099,19 @@ export default function App() {
       }
       const receiptPayload = {
         certification: "AgoraExam Academic Integrity Official Receipt",
-        protocolVersion: "2.4-Sovereign-Edge",
-        sessionId: "AGORA-2026-X48291",
-        institution: "Université Numérique & Plateforme Moodle",
+        protocolVersion: "3.1-AntiTamper-Ed25519",
+        sessionId: activeExamConfig?.examCode
+          ? `AGORA-${activeExamConfig.examCode}-${Date.now().toString(36).toUpperCase()}`
+          : `AGORA-SESSION-${Date.now().toString(36).toUpperCase()}`,
+        institution: activeExamConfig?.institution || "Établissement d'Enseignement Supérieur",
         exam: {
-          code: "ALG402",
-          title: "Algorithmique Avancée & Structures de Données",
+          code: activeExamConfig?.examCode || "SESSION-DEMO",
+          title: activeExamConfig?.examTitle || "Évaluation Surveillée",
           attemptId: 48291,
         },
         candidate: {
-          id: "ETU-2026-48291",
-          confinementStatus: isTauri ? "Strict Kiosk Lock (Tauri v2 Native Verified)" : "Web Kiosk Emulation",
+          id: "CANDIDAT-SESSION",
+          confinementStatus: isTauri ? "Confinement natif vérifié" : "Aperçu Web Sécurisé",
         },
         submission: {
           timestamp: new Date().toISOString(),
@@ -1347,8 +1349,9 @@ export default function App() {
               )}
             </div>
             <p className="text-[11px] text-muted-foreground hidden sm:block truncate">
-              {activeExamConfig?.examTitle || "Algorithmique et structures de données"} •{" "}
-              {activeExamConfig?.examCode || "ALG402"} • Session Moodle
+              {activeExamConfig?.institution ? `${activeExamConfig.institution} • ` : ""}
+              {activeExamConfig?.examTitle || "Évaluation Surveillée"} •{" "}
+              {activeExamConfig?.examCode || "SESSION-DEMO"}
             </p>
           </div>
         </div>

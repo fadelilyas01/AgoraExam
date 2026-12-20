@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from "react";
-import { Copy, Check, Shield, BookOpen, Download, FileKey2, KeyRound, Globe, Lock } from "lucide-react";
-import { MoodleLogo } from "../../components/Logos";
+import { Copy, Check, Shield, BookOpen, Download, FileKey2, KeyRound, Globe, Lock, Building2 } from "lucide-react";
 import { hashExamAccessCode } from "../../domain/accessCode";
+import { isValidHexColor } from "../../domain/themeBranding";
+
+type LmsType = "moodle" | "canvas" | "brightspace" | "blackboard" | "custom";
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -25,10 +27,14 @@ async function sha256Hex(text: string): Promise<string> {
  * Permet d'initier un examen : domaine Moodle, whitelist URLs, PIN surveillant, ConfigKey et export .agoraexam signé Ed25519.
  */
 export const DocsSection: React.FC = () => {
+  const [institutionName, setInstitutionName] = useState("Mon Établissement Universitaire");
+  const [institutionAccentHex, setInstitutionAccentHex] = useState("#005F85");
+  const [lmsType, setLmsType] = useState<LmsType>("moodle");
   const [moodleHost, setMoodleHost] = useState("moodle.universite.edu");
   const [quizId, setQuizId] = useState("48291");
-  const [examCode, setExamCode] = useState("ALG402");
-  const [examTitle, setExamTitle] = useState("Algorithmique et structures de données");
+  const [customExamUrl, setCustomExamUrl] = useState("https://canvas.universite.edu/courses/101/quizzes/42");
+  const [examCode, setExamCode] = useState("EXAM-101");
+  const [examTitle, setExamTitle] = useState("Évaluation Surveillée");
   const [durationMinutes, setDurationMinutes] = useState(120);
   const [policy, setPolicy] = useState<"hybrid" | "audit" | "strict">("hybrid");
   const [allowCalculator, setAllowCalculator] = useState(true);
@@ -46,6 +52,13 @@ export const DocsSection: React.FC = () => {
 
   const safeHost = moodleHost.replace(/[^a-zA-Z0-9.-]/g, "") || "moodle.universite.edu";
   const safeQuiz = quizId.replace(/[^0-9]/g, "") || "48291";
+  const resolvedExamUrl =
+    lmsType === "moodle"
+      ? `https://${safeHost}/mod/quiz/view.php?id=${safeQuiz}`
+      : customExamUrl.trim().startsWith("https://")
+        ? customExamUrl.trim()
+        : `https://${safeHost}`;
+  const safeAccent = isValidHexColor(institutionAccentHex) ? institutionAccentHex : "#005F85";
   const parsedWhitelist = allowedExtraUrls
     .split("\n")
     .map((u) => u.trim())
@@ -97,14 +110,14 @@ export const DocsSection: React.FC = () => {
     examAccessHash,
   ]);
 
-  const moodleHtmlSnippet = `<!-- Bouton de lancement direct AgoraExam (Sans serveur tiers) -->
+  const moodleHtmlSnippet = `<!-- Bouton de lancement direct AgoraExam (Sans serveur tiers — Compatible tout LMS) -->
 <div style="padding:16px;border:1px solid #d4d4d8;border-radius:8px;font-family:sans-serif;">
-  <strong>Examen surveillé via AgoraExam</strong>
+  <strong>Examen surveillé via AgoraExam — ${institutionName.replace(/[<>]/g, "")}</strong>
   <p style="margin:8px 0 12px;font-size:14px;color:#52525b;">
     Débranchez tout écran secondaire${examAccessHash ? ", préparez le code d'accès communiqué par votre enseignant" : ""} puis lancez l'épreuve dans AgoraExam.
   </p>
-  <a href="agoraexam://launch?host=${safeHost}&quizid=${safeQuiz}&policy=${policy}${allowPaperScratchpad ? "&allow_scratchpad=1" : ""}${examAccessHash ? `&access_hash=${encodeURIComponent(examAccessHash)}` : ""}"
-     style="display:inline-block;padding:10px 16px;background:#005f85;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">
+  <a href="agoraexam://launch?url=${encodeURIComponent(resolvedExamUrl)}&policy=${policy}${allowPaperScratchpad ? "&allow_scratchpad=1" : ""}${examAccessHash ? `&access_hash=${encodeURIComponent(examAccessHash)}` : ""}"
+     style="display:inline-block;padding:10px 16px;background:${safeAccent};color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">
     Ouvrir l'épreuve dans AgoraExam
   </a>
 </div>`;
@@ -135,10 +148,12 @@ export const DocsSection: React.FC = () => {
 
     const payload = {
       version: "0.2.0",
-      exam_code: examCode.trim() || "EXAM-01",
+      exam_code: examCode.trim() || "EXAM-101",
       exam_title: examTitle.trim() || "Évaluation Surveillée",
-      institution: safeHost,
-      allowed_moodle_url: `https://${safeHost}/mod/quiz/view.php?id=${safeQuiz}`,
+      institution: institutionName.trim() || "Établissement Universitaire",
+      institution_accent_hex: safeAccent,
+      lms_type: lmsType,
+      allowed_moodle_url: resolvedExamUrl,
       allowed_extra_urls: parsedWhitelist,
       policy,
       duration_minutes: Math.max(10, Math.min(480, durationMinutes)),
@@ -214,9 +229,63 @@ export const DocsSection: React.FC = () => {
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
           {/* Colonne gauche : Configurateur Administrateur complet */}
           <div className="lg:col-span-6 space-y-4 rounded-xl border border-border bg-card p-6">
-            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <MoodleLogo size={18} />
-              <span>Configuration d'épreuve (.agoraexam)</span>
+            <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+              <Building2 size={17} className="text-primary" />
+              <span>Identité de l'établissement & plateforme LMS</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2 space-y-1.5">
+                <label htmlFor="inst-name" className="text-xs font-medium text-muted-foreground">
+                  Nom de l'établissement
+                </label>
+                <input
+                  id="inst-name"
+                  type="text"
+                  value={institutionName}
+                  onChange={(e) => setInstitutionName(e.target.value)}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="inst-color" className="text-xs font-medium text-muted-foreground">
+                  Couleur d'accent
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="inst-color"
+                    type="color"
+                    value={safeAccent}
+                    onChange={(e) => setInstitutionAccentHex(e.target.value)}
+                    className="h-8 w-10 cursor-pointer rounded border border-border bg-background p-0.5"
+                  />
+                  <input
+                    type="text"
+                    aria-label="Code hexadécimal couleur d'accent"
+                    value={institutionAccentHex}
+                    onChange={(e) => setInstitutionAccentHex(e.target.value)}
+                    className="w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs text-foreground"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="lms-type" className="text-xs font-medium text-muted-foreground">
+                Plateforme d'examen (LMS)
+              </label>
+              <select
+                id="lms-type"
+                value={lmsType}
+                onChange={(e) => setLmsType(e.target.value as LmsType)}
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground"
+              >
+                <option value="moodle">Moodle</option>
+                <option value="canvas">Canvas LMS</option>
+                <option value="brightspace">Brightspace (D2L)</option>
+                <option value="blackboard">Blackboard</option>
+                <option value="custom">Autre plateforme HTTPS (Sakai, Exam.net…)</option>
+              </select>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -261,32 +330,48 @@ export const DocsSection: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="sm:col-span-2 space-y-1.5">
-                <label htmlFor="moodle-host" className="text-xs font-medium text-muted-foreground">
-                  Domaine Moodle autorisé
+            {lmsType === "moodle" ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2 space-y-1.5">
+                  <label htmlFor="moodle-host" className="text-xs font-medium text-muted-foreground">
+                    Domaine Moodle autorisé
+                  </label>
+                  <input
+                    id="moodle-host"
+                    type="text"
+                    value={moodleHost}
+                    onChange={(e) => setMoodleHost(e.target.value)}
+                    className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="quiz-id" className="text-xs font-medium text-muted-foreground">
+                    ID Quiz Moodle
+                  </label>
+                  <input
+                    id="quiz-id"
+                    type="text"
+                    value={quizId}
+                    onChange={(e) => setQuizId(e.target.value)}
+                    className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground tabular-nums"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <label htmlFor="custom-lms-url" className="text-xs font-medium text-muted-foreground">
+                  URL HTTPS directe de l'épreuve ({lmsType})
                 </label>
                 <input
-                  id="moodle-host"
-                  type="text"
-                  value={moodleHost}
-                  onChange={(e) => setMoodleHost(e.target.value)}
+                  id="custom-lms-url"
+                  type="url"
+                  value={customExamUrl}
+                  onChange={(e) => setCustomExamUrl(e.target.value)}
+                  placeholder="https://lms.mon-universite.edu/examen/42"
                   className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
                 />
               </div>
-              <div className="space-y-1.5">
-                <label htmlFor="quiz-id" className="text-xs font-medium text-muted-foreground">
-                  ID Quiz Moodle
-                </label>
-                <input
-                  id="quiz-id"
-                  type="text"
-                  value={quizId}
-                  onChange={(e) => setQuizId(e.target.value)}
-                  className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground tabular-nums"
-                />
-              </div>
-            </div>
+            )}
 
             <div className="space-y-1.5">
               <label htmlFor="exam-policy" className="text-xs font-medium text-muted-foreground">
