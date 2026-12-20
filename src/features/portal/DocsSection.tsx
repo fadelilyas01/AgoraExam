@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Copy, Check, Shield, BookOpen, Download, FileKey2 } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { Copy, Check, Shield, BookOpen, Download, FileKey2, KeyRound, Globe } from "lucide-react";
 import { MoodleLogo } from "../../components/Logos";
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -10,8 +10,18 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+async function sha256Hex(text: string): Promise<string> {
+  if (typeof window === "undefined" || !window.crypto?.subtle) return "";
+  const bytes = new TextEncoder().encode(text);
+  const digest = await window.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 /**
- * Documentation Enseignants, Intégration Moodle directe et Générateur de fichier signé .agoraexam (modèle .seb).
+ * Configurateur Administrateur d'épreuve (équivalent SEB Config Tool, 100 % autonome sans serveur distant).
+ * Permet d'initier un examen : domaine Moodle, whitelist URLs, PIN surveillant, ConfigKey et export .agoraexam signé Ed25519.
  */
 export const DocsSection: React.FC = () => {
   const [moodleHost, setMoodleHost] = useState("moodle.universite.fr");
@@ -22,11 +32,42 @@ export const DocsSection: React.FC = () => {
   const [policy, setPolicy] = useState<"hybrid" | "audit" | "strict">("hybrid");
   const [allowCalculator, setAllowCalculator] = useState(true);
   const [allowPaperScratchpad, setAllowPaperScratchpad] = useState(true);
-  const [copied, setCopied] = useState(false);
+  const [allowedExtraUrls, setAllowedExtraUrls] = useState("");
+  const [proctorPinInput, setProctorPinInput] = useState("");
+  const [configKey, setConfigKey] = useState<string>("");
+  const [copiedHtml, setCopiedHtml] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
   const [configStatus, setConfigStatus] = useState<string | null>(null);
 
   const safeHost = moodleHost.replace(/[^a-zA-Z0-9.-]/g, "") || "moodle.universite.fr";
   const safeQuiz = quizId.replace(/[^0-9]/g, "") || "48291";
+  const parsedWhitelist = allowedExtraUrls
+    .split("\n")
+    .map((u) => u.trim())
+    .filter((u) => u.startsWith("https://"));
+
+  useEffect(() => {
+    const canonical = JSON.stringify({
+      host: safeHost,
+      quizId: safeQuiz,
+      examCode: examCode.trim(),
+      policy,
+      durationMinutes,
+      allowCalculator,
+      allowPaperScratchpad,
+      allowedExtraUrls: parsedWhitelist,
+    });
+    void sha256Hex(canonical).then(setConfigKey);
+  }, [
+    safeHost,
+    safeQuiz,
+    examCode,
+    policy,
+    durationMinutes,
+    allowCalculator,
+    allowPaperScratchpad,
+    allowedExtraUrls,
+  ]);
 
   const moodleHtmlSnippet = `<!-- Bouton de lancement direct AgoraExam (Sans serveur tiers) -->
 <div style="padding:16px;border:1px solid #d4d4d8;border-radius:8px;font-family:sans-serif;">
@@ -40,31 +81,43 @@ export const DocsSection: React.FC = () => {
   </a>
 </div>`;
 
-  const handleCopy = async () => {
+  const copyText = async (text: string, setter: (v: boolean) => void) => {
     try {
-      await navigator.clipboard.writeText(moodleHtmlSnippet);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      await navigator.clipboard.writeText(text);
+      setter(true);
+      setTimeout(() => setter(false), 2000);
     } catch {
       // Ignorer si presse-papier indisponible
     }
   };
 
-  /**
-   * Génère et télécharge un fichier de configuration .agoraexam signé Ed25519 en local (100% sans serveur).
-   */
   const handleDownloadSignedConfig = async () => {
+    let proctorPinHash: string | null = null;
+    if (proctorPinInput.trim().length >= 6) {
+      if (proctorPinInput.trim().startsWith("$argon2id$")) {
+        proctorPinHash = proctorPinInput.trim();
+      } else {
+        // Sel aléatoire CSPRNG pour ne jamais écrire le PIN en clair dans le fichier .agoraexam
+        const saltBytes = window.crypto.getRandomValues(new Uint8Array(16));
+        const saltHex = Array.from(saltBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+        const digest = await sha256Hex(`${saltHex}:${proctorPinInput.trim()}`);
+        proctorPinHash = `sha256-salted:${saltHex}:${digest}`;
+      }
+    }
+
     const payload = {
       version: "0.2.0",
       exam_code: examCode.trim() || "EXAM-01",
       exam_title: examTitle.trim() || "Évaluation Surveillée",
       institution: safeHost,
       allowed_moodle_url: `https://${safeHost}/mod/quiz/view.php?id=${safeQuiz}`,
+      allowed_extra_urls: parsedWhitelist,
       policy,
       duration_minutes: Math.max(10, Math.min(480, durationMinutes)),
       allow_paper_scratchpad: allowPaperScratchpad,
       allow_calculator: allowCalculator,
-      proctor_pin_argon2_hash: null,
+      proctor_pin_argon2_hash: proctorPinHash,
+      config_key_sha256: configKey,
     };
 
     const rawUtf8 = new TextEncoder().encode(JSON.stringify(payload));
@@ -113,26 +166,26 @@ export const DocsSection: React.FC = () => {
 
   return (
     <section className="bg-background">
-      <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20 space-y-12">
+      <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20 space-y-10">
         <div className="space-y-2 border-b border-border pb-6">
           <p className="font-mono text-xs uppercase tracking-wider text-primary">
-            Intégration directe Moodle • Zéro infrastructure serveur
+            Console Administrateur / Enseignant • Modèle SEB sans serveur
           </p>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            Configurer une épreuve & générer un fichier .agoraexam
+            Initier un examen & générer une configuration signée .agoraexam
           </h1>
           <p className="text-sm text-muted-foreground leading-relaxed max-w-2xl">
-            Sur le modèle de Safe Exam Browser, paramétrez votre épreuve ici : exportez soit le bloc
-            HTML Moodle, soit le fichier signé <code className="font-mono text-xs text-foreground">.agoraexam</code> prêt à ouvrir par double-clic.
+            Paramétrez l'épreuve, définissez le code surveillant de salle, la liste blanche d'URLs et
+            exportez votre fichier <code className="font-mono text-xs text-foreground">.agoraexam</code> signé Ed25519 ainsi que la <code className="font-mono text-xs text-foreground">ConfigKey</code> Moodle.
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-          {/* Formulaire de configuration */}
-          <div className="lg:col-span-5 space-y-4 rounded-xl border border-border bg-card p-6">
+          {/* Colonne gauche : Configurateur Administrateur complet */}
+          <div className="lg:col-span-6 space-y-4 rounded-xl border border-border bg-card p-6">
             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <MoodleLogo size={18} />
-              <span>Paramètres de l'épreuve</span>
+              <span>Configuration d'épreuve (.agoraexam)</span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -177,30 +230,31 @@ export const DocsSection: React.FC = () => {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label htmlFor="moodle-host" className="text-xs font-medium text-muted-foreground">
-                Domaine de votre Moodle
-              </label>
-              <input
-                id="moodle-host"
-                type="text"
-                value={moodleHost}
-                onChange={(e) => setMoodleHost(e.target.value)}
-                className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="quiz-id" className="text-xs font-medium text-muted-foreground">
-                Identifiant du test Moodle (ID)
-              </label>
-              <input
-                id="quiz-id"
-                type="text"
-                value={quizId}
-                onChange={(e) => setQuizId(e.target.value)}
-                className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground tabular-nums"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2 space-y-1.5">
+                <label htmlFor="moodle-host" className="text-xs font-medium text-muted-foreground">
+                  Domaine Moodle autorisé
+                </label>
+                <input
+                  id="moodle-host"
+                  type="text"
+                  value={moodleHost}
+                  onChange={(e) => setMoodleHost(e.target.value)}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="quiz-id" className="text-xs font-medium text-muted-foreground">
+                  ID Quiz Moodle
+                </label>
+                <input
+                  id="quiz-id"
+                  type="text"
+                  value={quizId}
+                  onChange={(e) => setQuizId(e.target.value)}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground tabular-nums"
+                />
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -217,6 +271,44 @@ export const DocsSection: React.FC = () => {
                 <option value="audit">Audit seul (Consignation silencieuse)</option>
                 <option value="strict">Strict (Clôture automatique après 3 alertes)</option>
               </select>
+            </div>
+
+            {/* Mot de passe surveillant de salle */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="proctor-pin"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <KeyRound size={12} className="text-primary" />
+                <span>Code surveillant de sortie / acquittement (min. 6 car. ou hash Argon2id)</span>
+              </label>
+              <input
+                id="proctor-pin"
+                type="password"
+                value={proctorPinInput}
+                onChange={(e) => setProctorPinInput(e.target.value)}
+                placeholder="Haché localement — jamais stocké en clair"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
+              />
+            </div>
+
+            {/* Whitelist d'URLs secondaires */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="extra-urls"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <Globe size={12} className="text-primary" />
+                <span>URLs de documentation autorisées (optionnel, 1 URL HTTPS par ligne)</span>
+              </label>
+              <textarea
+                id="extra-urls"
+                rows={2}
+                value={allowedExtraUrls}
+                onChange={(e) => setAllowedExtraUrls(e.target.value)}
+                placeholder="https://docs.python.org/3/"
+                className="w-full resize-none rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
+              />
             </div>
 
             <div className="space-y-2 pt-1 text-xs text-foreground">
@@ -257,34 +349,53 @@ export const DocsSection: React.FC = () => {
             )}
           </div>
 
-          {/* Sortie HTML Moodle */}
-          <div className="lg:col-span-7 flex flex-col justify-between rounded-xl border border-border bg-card p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <BookOpen size={14} className="text-primary" />
-                Bloc HTML à coller dans la description du quiz Moodle
-              </span>
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-              >
-                {copied ? <Check size={13} className="text-primary" /> : <Copy size={13} />}
-                <span>{copied ? "Copié" : "Copier le code"}</span>
-              </button>
+          {/* Colonne droite : ConfigKey + Bloc HTML Moodle */}
+          <div className="lg:col-span-6 flex flex-col gap-6">
+            {/* Clé d'intégrité ConfigKey */}
+            <div className="rounded-xl border border-border bg-card p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Shield size={14} className="text-primary" />
+                  ConfigKey Moodle (Empreinte de configuration)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyText(configKey, setCopiedKey)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  {copiedKey ? <Check size={12} className="text-primary" /> : <Copy size={12} />}
+                  <span>{copiedKey ? "Copié" : "Copier"}</span>
+                </button>
+              </div>
+              <p className="break-all rounded-md border border-border bg-background p-3 font-mono text-[11px] text-primary">
+                {configKey || "Calcul en cours..."}
+              </p>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Cette clé identifie de manière unique vos paramètres d'épreuve. Elle garantit que tous
+                les candidats composent avec exactement les mêmes règles.
+              </p>
             </div>
 
-            <pre className="overflow-x-auto rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed text-muted-foreground">
-              {moodleHtmlSnippet}
-            </pre>
+            {/* Bloc HTML Moodle */}
+            <div className="flex flex-1 flex-col justify-between rounded-xl border border-border bg-card p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <BookOpen size={14} className="text-primary" />
+                  Bloc HTML pour la description du quiz Moodle
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyText(moodleHtmlSnippet, setCopiedHtml)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  {copiedHtml ? <Check size={13} className="text-primary" /> : <Copy size={13} />}
+                  <span>{copiedHtml ? "Copié" : "Copier le code"}</span>
+                </button>
+              </div>
 
-            <div className="flex items-start gap-2.5 rounded-lg border border-border bg-background p-3.5 text-xs text-muted-foreground">
-              <Shield size={15} className="mt-0.5 shrink-0 text-primary" />
-              <span>
-                La configuration <code className="font-mono text-foreground">.agoraexam</code> est
-                signée localement par clé asymétrique Ed25519. Toute modification du fichier par un
-                tiers est rejetée au chargement par l'application native.
-              </span>
+              <pre className="overflow-x-auto rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed text-muted-foreground">
+                {moodleHtmlSnippet}
+              </pre>
             </div>
           </div>
         </div>

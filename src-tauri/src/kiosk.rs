@@ -78,7 +78,7 @@ pub fn verifier_ecrans_physiques(app: &AppHandle) -> Result<HardwareCheckResult,
 /// Audite les processus actifs du système d'exploitation (anti-prise en main à distance, capture et VM)
 pub fn auditer_processus_systeme() -> ProcessAuditResult {
     let mut sys = System::new();
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    sys.refresh_processes(ProcessesToUpdate::All);
 
     let mut detected_apps: Vec<String> = Vec::new();
     let mut vm_suspected = false;

@@ -170,8 +170,7 @@ impl ProcessBaseline {
         let mut sys = System::new();
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing(),
+            ProcessRefreshKind::new(),
         );
 
         let self_pid = std::process::id();
@@ -188,8 +187,7 @@ impl ProcessBaseline {
         let mut sys = System::new();
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+            ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet),
         );
 
         let mut spawned = Vec::new();
@@ -246,8 +244,7 @@ pub fn auditer_programmes_independants() -> ProcessGuardReport {
     let mut sys = System::new();
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+        ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet),
     );
 
     let self_pid = std::process::id();
@@ -372,8 +369,7 @@ pub fn fermer_applications_incompatibles() -> usize {
     let mut sys = System::new();
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing(),
+        ProcessRefreshKind::new(),
     );
 
     let mut closed_count = 0usize;
