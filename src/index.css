@@ -3,20 +3,62 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 5.5%;
-    --card-foreground: 0 0% 98%;
-    --primary: 160 84% 39%;
-    --primary-foreground: 240 5.9% 10%;
-    --muted: 240 4% 16%;
-    --muted-foreground: 240 5% 65%;
-    --destructive: 0 72% 51%;
+  /* Thème Sombre par défaut : Neutres froids mats (Règle 90/8/2, jamais #000000) */
+  :root,
+  .dark {
+    --background: 220 12% 7%;
+    --foreground: 210 14% 94%;
+    --card: 220 12% 10%;
+    --card-foreground: 210 14% 94%;
+    --primary: 160 64% 40%;
+    --primary-foreground: 220 12% 7%;
+    --muted: 220 10% 16%;
+    --muted-foreground: 215 10% 66%;
+    --destructive: 0 62% 50%;
     --destructive-foreground: 0 0% 98%;
-    --border: 240 4% 18%;
-    --input: 240 4% 18%;
-    --ring: 160 84% 39%;
+    --warning: 38 78% 52%;
+    --warning-foreground: 220 12% 7%;
+    --border: 220 10% 18%;
+    --input: 220 10% 18%;
+    --ring: 160 64% 40%;
+  }
+
+  /* Thème Clair : Papier neutre mat pour salles lumineuses (jamais #FFFFFF pur en fond) */
+  .light {
+    --background: 40 12% 96%;
+    --foreground: 220 16% 12%;
+    --card: 0 0% 99%;
+    --card-foreground: 220 16% 12%;
+    --primary: 160 68% 30%;
+    --primary-foreground: 0 0% 99%;
+    --muted: 220 10% 90%;
+    --muted-foreground: 220 10% 40%;
+    --destructive: 0 70% 42%;
+    --destructive-foreground: 0 0% 99%;
+    --warning: 34 80% 38%;
+    --warning-foreground: 0 0% 99%;
+    --border: 220 10% 84%;
+    --input: 220 10% 84%;
+    --ring: 160 68% 30%;
+  }
+
+  /* Thème Haut Contraste WCAG AAA (ratio >= 10:1) */
+  .high-contrast {
+    --background: 0 0% 4%;
+    --foreground: 0 0% 100%;
+    --card: 0 0% 8%;
+    --card-foreground: 0 0% 100%;
+    --primary: 158 100% 46%;
+    --primary-foreground: 0 0% 0%;
+    --muted: 0 0% 16%;
+    --muted-foreground: 0 0% 86%;
+    --destructive: 0 100% 62%;
+    --destructive-foreground: 0 0% 0%;
+    --warning: 48 100% 56%;
+    --warning-foreground: 0 0% 0%;
+    --border: 0 0% 52%;
+    --input: 0 0% 52%;
+    --ring: 48 100% 56%;
   }
 
   * {
@@ -32,184 +74,112 @@
     overflow-x: hidden;
   }
 
+  html.font-scale-large {
+    font-size: 112.5%;
+  }
+
+  html.font-scale-xlarge {
+    font-size: 125%;
+  }
+
+  html.dyslexia-friendly body {
+    letter-spacing: 0.03em;
+    word-spacing: 0.12em;
+    line-height: 1.75;
+  }
+
   body {
-    @apply bg-background text-foreground antialiased font-sans selection:bg-emerald-500/20 selection:text-emerald-300;
+    @apply bg-background text-foreground antialiased font-sans selection:bg-primary/20 selection:text-primary;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Focus ring universel accessible WCAG AA */
+  /* Focus ring universel accessible WCAG 2.2 AA */
   button:focus-visible,
   input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
   a:focus-visible {
-    @apply outline-none ring-2 ring-emerald-500/80 ring-offset-2 ring-offset-zinc-950;
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
   }
 }
 
-/* Animations et micro-interactions sobres & professionnelles */
-@keyframes subtle-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.85; transform: scale(0.99); }
+/* Chiffres tabulaires systématiques pour minuteurs, scores et métriques */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
+/* Animations strictement GPU (transform & opacity uniquement — 60/120 FPS, zéro reflow/repaint) */
 @keyframes fadeInUp {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
+@keyframes skeleton-pulse {
+  0%, 100% {
+    opacity: 0.45;
   }
-  100% {
-    background-position: 200% 0;
+  50% {
+    opacity: 0.85;
   }
 }
 
-@keyframes beacon-pulse {
+@keyframes beacon-ring {
   0% {
     transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+    opacity: 0.85;
   }
   70% {
-    transform: scale(1);
-    box-shadow: 0 0 0 7px rgba(16, 185, 129, 0);
+    transform: scale(1.06);
+    opacity: 0.35;
   }
   100% {
     transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    opacity: 0.85;
   }
-}
-
-@keyframes scan-sweep {
-  0% {
-    transform: translateY(-100%);
-    opacity: 0;
-  }
-  50% {
-    opacity: 0.6;
-  }
-  100% {
-    transform: translateY(280%);
-    opacity: 0;
-  }
-}
-
-/* Faisceau laser dynamique tournant (Border Beam) */
-@keyframes border-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* Aurore boréale cybernétique ambiante */
-@keyframes aurora-float {
-  0%, 100% {
-    transform: translate(0px, 0px) scale(1);
-    opacity: 0.15;
-  }
-  50% {
-    transform: translate(-12px, 14px) scale(1.08);
-    opacity: 0.28;
-  }
-}
-
-/* Onde audio/biométrique en direct */
-@keyframes waveform-bounce {
-  0%, 100% {
-    transform: scaleY(0.35);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-
-.animate-subtle-pulse {
-  animation: subtle-pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
 .animate-fade-in-up {
-  animation: fadeInUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fadeInUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.animate-border-spin {
-  animation: border-spin 7s linear infinite;
-}
-
-.animate-aurora {
-  animation: aurora-float 9s ease-in-out infinite;
-}
-
-.animate-waveform-1 {
-  animation: waveform-bounce 0.8s ease-in-out infinite;
-}
-.animate-waveform-2 {
-  animation: waveform-bounce 0.6s ease-in-out infinite 0.15s;
-}
-.animate-waveform-3 {
-  animation: waveform-bounce 0.9s ease-in-out infinite 0.35s;
-}
-
-.animate-shimmer {
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 3.5s infinite;
+.animate-skeleton {
+  animation: skeleton-pulse 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
 .animate-beacon {
-  animation: beacon-pulse 2.2s infinite;
+  animation: beacon-ring 2.4s ease-in-out infinite;
 }
 
-.animate-scan-sweep {
-  animation: scan-sweep 3s ease-in-out infinite;
-}
-
-/* Micro-interactions tactiles & réactives (Cartes, Boutons, Onglets) */
+/* Micro-interactions sobres & fonctionnelles (120-180ms ease-out) */
 .interactive-card {
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-              border-color 0.22s ease,
-              box-shadow 0.22s ease,
-              background-color 0.22s ease;
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.16s ease-out,
+              background-color 0.16s ease-out;
 }
 
 .interactive-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(16, 185, 129, 0.35);
-  box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.5),
-              0 0 16px -4px rgba(16, 185, 129, 0.07);
+  transform: translate3d(0, -1px, 0);
+  border-color: hsl(var(--primary) / 0.45);
 }
 
 .interactive-button {
-  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1),
-              box-shadow 0.15s ease,
-              filter 0.15s ease;
-}
-
-.interactive-button:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.04);
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1),
+              opacity 0.14s ease-out;
 }
 
 .interactive-button:active {
-  transform: translateY(0.5px) scale(0.985);
+  transform: scale(0.98);
 }
 
-/* Accessibilité WCAG AA : Désactivation automatique si l'utilisateur demande moins de mouvement */
+/* Accessibilité WCAG AA : Désactivation des animations si demandé par l'OS */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
@@ -220,7 +190,7 @@
   }
 }
 
-/* Scrollbar ultra discrète */
+/* Scrollbar discrète */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -248,7 +218,6 @@
   .print-surface {
     background: #ffffff !important;
     color: #09090b !important;
-    border: 1px solid #e4e4e7 !important;
-    box-shadow: none !important;
+    border-color: #d4d4d8 !important;
   }
 }

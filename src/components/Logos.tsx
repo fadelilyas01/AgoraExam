@@ -28,9 +28,6 @@ export function AgoraExamLogo({ size = 28, className = "" }: LogoProps) {
           <stop offset="0%" stopColor="#ffffff" />
           <stop offset="100%" stopColor="#a7f3d0" />
         </linearGradient>
-        <filter id="agoraGlow" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
-          <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#10b981" floodOpacity="0.25" />
-        </filter>
       </defs>
 
       {/* Bouclier d'encadrement géométrique souverain */}
@@ -40,7 +37,6 @@ export function AgoraExamLogo({ size = 28, className = "" }: LogoProps) {
         stroke="url(#agoraShieldGrad)"
         strokeWidth="2.5"
         strokeLinejoin="round"
-        filter="url(#agoraGlow)"
       />
 
       {/* Cadre biseauté interne */}

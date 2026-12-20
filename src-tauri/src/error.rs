@@ -20,11 +20,14 @@ pub enum ProctorError {
     #[error("Échec de sauvegarde asynchrone de la preuve d'infraction : {0}")]
     EvidenceStorageError(String),
 
-    #[error("URL Moodle invalide ou bloquée par la politique anti-SSRF (CWE-918)")]
+    #[error("URL Moodle invalide ou bloquée par la politique anti-SSRF")]
     InvalidMoodleUrl,
 
     #[error("Verrouillage de sécurité actif ({0}s restantes) : trop de tentatives de code PIN")]
     PinRateLimitExceeded(u64),
+
+    #[error("Aucun code surveillant n'a été configuré pour cette session")]
+    ProctorPinNotConfigured,
 
     #[error("Tentative de verrouillage alors que l'examen est déjà actif")]
     AlreadyLocked,
@@ -34,4 +37,7 @@ pub enum ProctorError {
 
     #[error("Échec de génération ou sérialisation du reçu cryptographique : {0}")]
     ReceiptSerializationError(String),
+
+    #[error("Logiciels incompatibles avec l'examen détectés : {0}")]
+    ForbiddenProcessesDetected(String),
 }

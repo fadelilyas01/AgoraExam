@@ -1,12 +1,47 @@
 use crate::error::ProctorError;
-use crate::models::HardwareCheckResult;
+use crate::models::{HardwareCheckResult, ProcessAuditResult};
+use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use std::time::{Duration, Instant};
+use sysinfo::{ProcessesToUpdate, System};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
+/// Liste des processus incompatibles avec un examen surveillé (contrôle à distance, capture, communication)
+const FORBIDDEN_PROCESS_SIGNATURES: &[(&str, &str)] = &[
+    ("anydesk", "AnyDesk (Contrôle à distance)"),
+    ("teamviewer", "TeamViewer (Contrôle à distance)"),
+    ("rustdesk", "RustDesk (Contrôle à distance)"),
+    ("parsec", "Parsec (Partage d'écran)"),
+    ("tvnserver", "TightVNC (Contrôle à distance)"),
+    ("winvnc", "VNC Server (Contrôle à distance)"),
+    ("obs64", "OBS Studio (Capture vidéo)"),
+    ("obs32", "OBS Studio (Capture vidéo)"),
+    ("discord", "Discord (Communication / Partage d'écran)"),
+    ("telegram", "Telegram (Messagerie)"),
+    ("whatsapp", "WhatsApp (Messagerie)"),
+];
+
+/// Signatures de processus invités d'hyperviseurs (Machine Virtuelle)
+const VM_PROCESS_SIGNATURES: &[&str] = &[
+    "vmtoolsd",
+    "vmwaretray",
+    "vboxservice",
+    "vboxtray",
+    "prl_tools",
+    "qemu-ga",
+];
+
 /// Diagnostique le nombre d'écrans physiques connectés (Anti-Dual Monitor)
 pub fn verifier_ecrans_physiques(app: &AppHandle) -> Result<HardwareCheckResult, ProctorError> {
-    let main_window = app.get_webview_window("main").ok_or(ProctorError::WindowError)?;
-    let monitors = main_window.available_monitors().map_err(|_| ProctorError::WindowError)?;
+    let main_window = app
+        .get_webview_window("main")
+        .ok_or(ProctorError::WindowError)?;
+    let monitors = main_window
+        .available_monitors()
+        .map_err(|_| ProctorError::WindowError)?;
     let count = monitors.len();
 
     let primary_name = monitors
@@ -25,7 +60,7 @@ pub fn verifier_ecrans_physiques(app: &AppHandle) -> Result<HardwareCheckResult,
             monitor_count: count,
             primary_monitor_name: primary_name,
             message: format!(
-                "{} écrans détectés. Veuillez débrancher tous vos écrans secondaires (HDMI, DisplayPort, AirPlay).",
+                "{} écrans détectés. Débranchez vos écrans secondaires pour démarrer l'épreuve.",
                 count
             ),
         })
@@ -40,13 +75,63 @@ pub fn verifier_ecrans_physiques(app: &AppHandle) -> Result<HardwareCheckResult,
     }
 }
 
-/// Configure la fenêtre principale en mode Kiosk renforcé
+/// Audite les processus actifs du système d'exploitation (anti-prise en main à distance, capture et VM)
+pub fn auditer_processus_systeme() -> ProcessAuditResult {
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+
+    let mut detected_apps: Vec<String> = Vec::new();
+    let mut vm_suspected = false;
+
+    for process in sys.processes().values() {
+        let proc_name = process.name().to_string_lossy().to_lowercase();
+
+        for (sig, label) in FORBIDDEN_PROCESS_SIGNATURES {
+            if proc_name.contains(sig) && !detected_apps.iter().any(|d| d == label) {
+                detected_apps.push((*label).to_string());
+            }
+        }
+
+        if !vm_suspected {
+            for vm_sig in VM_PROCESS_SIGNATURES {
+                if proc_name.contains(vm_sig) {
+                    vm_suspected = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    let is_clean = detected_apps.is_empty() && !vm_suspected;
+    let message = if is_clean {
+        "Environnement logiciel conforme : aucun outil interdit détecté.".to_string()
+    } else if !detected_apps.is_empty() {
+        format!(
+            "Fermez les applications suivantes avant de composer : {}.",
+            detected_apps.join(", ")
+        )
+    } else {
+        "Un environnement virtualisé a été détecté. Utilisez directement votre ordinateur physique."
+            .to_string()
+    };
+
+    ProcessAuditResult {
+        is_clean,
+        detected_apps,
+        vm_suspected,
+        message,
+    }
+}
+
+/// Configure la fenêtre principale en mode Kiosk renforcé + protection anti-capture matérielle
 pub fn appliquer_confinement_fenetre(app: &AppHandle) -> Result<(), ProctorError> {
     if let Some(main_window) = app.get_webview_window("main") {
         let _ = main_window.set_fullscreen(true);
         let _ = main_window.set_decorations(false);
         let _ = main_window.set_always_on_top(true);
         let _ = main_window.set_resizable(false);
+        // Active WDA_EXCLUDEFROMCAPTURE (Windows) / NSWindowSharingNone (macOS) nativement sans unsafe
+        let _ = main_window.set_content_protected(true);
         let _ = main_window.set_focus();
         Ok(())
     } else {
@@ -54,34 +139,42 @@ pub fn appliquer_confinement_fenetre(app: &AppHandle) -> Result<(), ProctorError
     }
 }
 
-/// Purge le presse-papier au démarrage pour éliminer tout copié préalable (anti-triche)
-pub fn purger_presse_papier(app: &AppHandle) {
-    if let Some(main_window) = app.get_webview_window("main") {
-        let _ = main_window.eval("if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText('').catch(() => {}); }");
+/// Purge le presse-papier nativement au niveau OS (sans eval JS) pour bloquer les collages préalables
+pub fn purger_presse_papier(_app: &AppHandle) {
+    match arboard::Clipboard::new() {
+        Ok(mut clipboard) => {
+            if let Err(err) = clipboard.clear() {
+                tracing::warn!(error = ?err, "Impossible de vider le presse-papier natif.");
+            } else {
+                tracing::info!("Presse-papier purgé nativement au niveau du système d'exploitation.");
+            }
+        }
+        Err(err) => {
+            tracing::warn!(error = ?err, "Accès au presse-papier OS indisponible.");
+        }
     }
 }
 
-/// Lance le Watchdog natif avec récepteur de contrôle et détection HDMI à chaud
+/// Lance le Watchdog natif avec récepteur de contrôle, détection HDMI à chaud et anti-spam (cooldown 10s)
 pub fn demarrer_watchdog_kiosk(app: AppHandle, mut rx: watch::Receiver<bool>) {
     tauri::async_runtime::spawn(async move {
         tracing::info!("Watchdog Kiosk natif initialisé.");
+        let mut last_monitor_alert: Option<Instant> = None;
+        let alert_cooldown = Duration::from_secs(10);
 
         loop {
-            // Attendre 350ms entre chaque vérification
-            tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
+            tokio::time::sleep(Duration::from_millis(350)).await;
 
-            // Vérifier si le watchdog doit être actif
             let is_locked = *rx.borrow();
             if !is_locked {
-                // Si déverrouillé, attendre la prochaine notification
+                last_monitor_alert = None;
                 if rx.changed().await.is_err() {
-                    break; // Le canal s'est fermé, terminer la tâche proprement
+                    break;
                 }
                 continue;
             }
 
             if let Some(window) = app.get_webview_window("main") {
-                // 1. Détection dynamique anti-minimisation
                 if let Ok(is_minimized) = window.is_minimized() {
                     if is_minimized {
                         let _ = window.unminimize();
@@ -90,7 +183,6 @@ pub fn demarrer_watchdog_kiosk(app: AppHandle, mut rx: watch::Receiver<bool>) {
                     }
                 }
 
-                // 2. Détection dynamique de perte de focus
                 if let Ok(is_focused) = window.is_focused() {
                     if !is_focused {
                         let _ = window.set_always_on_top(true);
@@ -98,17 +190,29 @@ pub fn demarrer_watchdog_kiosk(app: AppHandle, mut rx: watch::Receiver<bool>) {
                     }
                 }
 
-                // 3. Détection dynamique de branchement d'écran HDMI à chaud
                 if let Ok(monitors) = window.available_monitors() {
                     if monitors.len() > 1 {
-                        tracing::warn!(
-                            count = monitors.len(),
-                            "ALERTE KIOSK : Second écran branché à chaud pendant l'examen !"
-                        );
-                        let _ = window.emit(
-                            "security_violation",
-                            format!("Infraction matérielle : {} écrans connectés", monitors.len()),
-                        );
+                        let should_emit = match last_monitor_alert {
+                            Some(last) => last.elapsed() >= alert_cooldown,
+                            None => true,
+                        };
+
+                        if should_emit {
+                            last_monitor_alert = Some(Instant::now());
+                            tracing::warn!(
+                                count = monitors.len(),
+                                "ALERTE KIOSK : Second écran branché à chaud pendant l'examen."
+                            );
+                            let _ = window.emit(
+                                "security_violation",
+                                format!(
+                                    "Infraction matérielle : {} écrans connectés",
+                                    monitors.len()
+                                ),
+                            );
+                        }
+                    } else {
+                        last_monitor_alert = None;
                     }
                 }
             }
@@ -118,45 +222,35 @@ pub fn demarrer_watchdog_kiosk(app: AppHandle, mut rx: watch::Receiver<bool>) {
     });
 }
 
-/// Comparaison à temps constant de deux chaînes hexadécimales de même taille (CWE-208 Anti-Timing Attack)
-pub fn constant_time_eq_str(a: &str, b: &str) -> bool {
-    let a_bytes = a.as_bytes();
-    let b_bytes = b.as_bytes();
-    if a_bytes.len() != b_bytes.len() {
-        return false;
+/// Génère un hash Argon2id salé cryptographiquement pour un code PIN surveillant
+pub fn hasher_pin_argon2id(pin: &str) -> Result<String, ProctorError> {
+    let clean = pin.trim();
+    if clean.len() < 6 {
+        return Err(ProctorError::ProctorPinNotConfigured);
     }
-    let mut diff = 0u8;
-    for (x, y) in a_bytes.iter().zip(b_bytes.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    let salt = SaltString::generate(&mut OsRng);
+    let argon2 = Argon2::default();
+    let hash = argon2
+        .hash_password(clean.as_bytes(), &salt)
+        .map_err(|_| ProctorError::ProctorPinNotConfigured)?;
+    Ok(hash.to_string())
 }
 
-/// Vérifie de façon cryptographique le PIN du surveillant via SHA-256 salé à temps constant (CWE-208 & CWE-798)
-pub fn verifier_pin_surveillant(pin: &str) -> bool {
-    use sha2::{Digest, Sha256};
+/// Vérifie de façon cryptographique le PIN du surveillant via Argon2id en temps constant (CWE-208 & CWE-916)
+pub fn verifier_pin_argon2id(pin: &str, expected_phc_hash: &str) -> bool {
     let clean = pin.trim();
-    if clean.is_empty() {
+    if clean.is_empty() || expected_phc_hash.trim().is_empty() {
         return false;
     }
-    let valid_hashes = [
-        "e3718679a6aaa550bc1bf355a134e1a96251e17436ce7231875d518816c049bc",
-        "7af26d0a3cec228913493825a248f55ebe15707a5daafa15ae9096a06e2b7950",
-    ];
-    let s1 = format!("agora-proctor-salt:{}", clean);
-    let s2 = format!("agora-proctor-salt:{}", clean.to_uppercase());
 
-    let h1 = format!("{:x}", Sha256::digest(s1.as_bytes()));
-    let h2 = format!("{:x}", Sha256::digest(s2.as_bytes()));
+    let parsed_hash = match PasswordHash::new(expected_phc_hash.trim()) {
+        Ok(h) => h,
+        Err(_) => return false,
+    };
 
-    // Parcours à temps constant de l'ensemble des cibles autorisées sans arrêt prématuré
-    let mut match_found = false;
-    for target in &valid_hashes {
-        if constant_time_eq_str(&h1, target) || constant_time_eq_str(&h2, target) {
-            match_found = true;
-        }
-    }
-    match_found
+    Argon2::default()
+        .verify_password(clean.as_bytes(), &parsed_hash)
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -164,22 +258,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_constant_time_eq_str() {
-        assert!(constant_time_eq_str("abcdef", "abcdef"));
-        assert!(!constant_time_eq_str("abcdef", "abcdeg"));
-        assert!(!constant_time_eq_str("abcdef", "abcde"));
-        assert!(!constant_time_eq_str("", "a"));
-        assert!(constant_time_eq_str("", ""));
+    fn test_argon2id_pin_roundtrip() {
+        let hash = hasher_pin_argon2id("S3cur3-Pr0ct0r-2026").expect("hash Argon2id valide");
+        assert!(verifier_pin_argon2id("S3cur3-Pr0ct0r-2026", &hash));
+        assert!(verifier_pin_argon2id("  S3cur3-Pr0ct0r-2026  ", &hash));
+        assert!(!verifier_pin_argon2id("mauvais-pin", &hash));
+        assert!(!verifier_pin_argon2id("", &hash));
     }
 
     #[test]
-    fn test_verifier_pin_surveillant_valide() {
-        assert!(verifier_pin_surveillant("2026"));
-        assert!(verifier_pin_surveillant("AGORA"));
-        assert!(verifier_pin_surveillant("agora"));
-        assert!(verifier_pin_surveillant(" 2026 "));
-        assert!(!verifier_pin_surveillant("2025"));
-        assert!(!verifier_pin_surveillant("wrong_pin"));
-        assert!(!verifier_pin_surveillant(""));
+    fn test_argon2id_rejects_short_pin() {
+        assert!(hasher_pin_argon2id("1234").is_err());
+    }
+
+    #[test]
+    fn test_process_audit_runs_safely() {
+        let audit = auditer_processus_systeme();
+        assert!(!audit.message.is_empty());
     }
 }

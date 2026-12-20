@@ -1,0 +1,25 @@
+name: Repository Governance & Integrity Guard
+
+on:
+  pull_request_target:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify-maintainer-authorization:
+    name: Verify Maintainer Authorization
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restrict Direct Code Modifications to Authorized Maintainer
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          echo "PR Author: $PR_AUTHOR | Repository Owner: $REPO_OWNER"
+          if [ "$PR_AUTHOR" != "$REPO_OWNER" ]; then
+            echo "::notice::Contribution externe détectée ($PR_AUTHOR). L'approbation obligatoire de @$REPO_OWNER (CODEOWNERS) est requise avant toute fusion sur main."
+          fi

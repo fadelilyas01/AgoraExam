@@ -16,6 +16,8 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { AgoraExamLogo } from "./Logos";
 import { PolicyCombobox } from "./Combobox";
+import { ProcessAuditResult, ProcessAuditResultSchema } from "../types/exam";
+import { inspectWebcamIntegrity } from "../domain/webcamGuard";
 
 interface HardwareStatus {
   singleMonitor: boolean;
@@ -55,6 +57,12 @@ export function PreFlightCheck({
   const [agreed, setAgreed] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<"check" | "privacy">("check");
   const [isSimulatedStream, setIsSimulatedStream] = useState<boolean>(false);
+  const [processAudit, setProcessAudit] = useState<ProcessAuditResult>({
+    is_clean: true,
+    detected_apps: [],
+    vm_suspected: false,
+    message: "Audit des applications en cours...",
+  });
 
   const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -164,7 +172,7 @@ export function PreFlightCheck({
 
     render();
 
-    const stream: MediaStream = (canvas as any).captureStream(30);
+    const stream: MediaStream = canvas.captureStream(30);
     const track = stream.getVideoTracks()[0];
     if (track) {
       const origStop = track.stop.bind(track);
@@ -198,8 +206,8 @@ export function PreFlightCheck({
         localVideoRef.current.srcObject = simStream;
         localVideoRef.current.play().catch(() => {});
       }
-    } catch (e: any) {
-      console.error("Erreur d'activation de la simulation :", e);
+    } catch (e: unknown) {
+      setCameraError(e instanceof Error ? e.message : "Impossible d'activer la simulation.");
     }
   };
 
@@ -254,32 +262,42 @@ export function PreFlightCheck({
         });
       }
 
-      camOk = stream.getVideoTracks().length > 0 && stream.getVideoTracks()[0].readyState === "live";
-      currentStreamRef.current = stream;
-      setIsSimulatedStream(false);
-      onStreamReady(stream);
+      const webcamAudit = inspectWebcamIntegrity(stream);
+      if (!webcamAudit.isPhysical) {
+        stream.getTracks().forEach((t) => t.stop());
+        camOk = false;
+        setCameraError(
+          `Caméra virtuelle détectée (${webcamAudit.deviceLabel}). Sélectionnez votre webcam physique réelle pour composer.`
+        );
+      } else {
+        camOk = stream.getVideoTracks().length > 0 && stream.getVideoTracks()[0].readyState === "live";
+        currentStreamRef.current = stream;
+        setIsSimulatedStream(false);
+        onStreamReady(stream);
 
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = stream;
-        await localVideoRef.current.play().catch(() => {});
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+          await localVideoRef.current.play().catch(() => {});
+        }
       }
-    } catch (err: any) {
-      console.error("Erreur d'accès webcam :", err);
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : "";
 
-      if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+      if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
         setCameraError(
           "L'accès à la caméra a été refusé. Veuillez autoriser la webcam en cliquant sur l'icône de cadenas ou de caméra dans la barre d'adresse de votre navigateur."
         );
-      } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
+      } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
         setCameraError(
           "Aucune caméra physique n'a été détectée. Vous pouvez utiliser le Mode Démo simulé pour tester la surveillance sans webcam."
         );
-      } else if (err.name === "NotReadableError" || err.name === "TrackStartError") {
+      } else if (errName === "NotReadableError" || errName === "TrackStartError") {
         setCameraError(
           "Votre caméra est actuellement verrouillée par un autre logiciel (Zoom, Teams, Discord). Fermez-le ou activez le flux de simulation démo."
         );
       } else {
-        setCameraError(`Erreur d'accès à la caméra : ${err.message || err.name}`);
+        const errMsg = err instanceof Error ? err.message : "Impossible d'accéder à la caméra.";
+        setCameraError(`Erreur d'accès à la caméra : ${errMsg}`);
       }
     }
 
@@ -339,13 +357,13 @@ export function PreFlightCheck({
 
       // Propriété standard W3C Screen Details (Chromium 100+)
       if ("screen" in window && "isExtended" in window.screen) {
-        isExtended = Boolean((window.screen as any).isExtended);
+        isExtended = Boolean(window.screen.isExtended);
       }
 
       // API W3C Window Management si supportée
-      if ("getScreenDetails" in window && typeof (window as any).getScreenDetails === "function") {
+      if (typeof window.getScreenDetails === "function") {
         try {
-          const details = await (window as any).getScreenDetails();
+          const details = await window.getScreenDetails();
           if (details && Array.isArray(details.screens)) {
             detailedCount = details.screens.length;
           }
@@ -361,7 +379,7 @@ export function PreFlightCheck({
         window.screenTop > screenObj.height ||
         window.screenLeft < 0 ||
         window.screenTop < 0 ||
-        Boolean(screenObj && ((screenObj as any).availLeft > 0 || (screenObj as any).availTop > 0));
+        Boolean(screenObj && ((screenObj.availLeft ?? 0) > 0 || (screenObj.availTop ?? 0) > 0));
 
       // Détection de résolution étendue anormale (double écran étendu en un seul bureau virtuel)
       const isDualGeometry =
@@ -418,16 +436,16 @@ export function PreFlightCheck({
     };
 
     window.addEventListener("resize", handleDisplayChange);
-    if (typeof window !== "undefined" && "screen" in window && (window.screen as any).addEventListener) {
-      (window.screen as any).addEventListener("change", handleDisplayChange);
+    if (typeof window !== "undefined" && "screen" in window && window.screen.addEventListener) {
+      window.screen.addEventListener("change", handleDisplayChange);
     }
 
     return () => {
       isSubscribed = false;
       clearInterval(intervalId);
       window.removeEventListener("resize", handleDisplayChange);
-      if (typeof window !== "undefined" && "screen" in window && (window.screen as any).removeEventListener) {
-        (window.screen as any).removeEventListener("change", handleDisplayChange);
+      if (typeof window !== "undefined" && "screen" in window && window.screen.removeEventListener) {
+        window.screen.removeEventListener("change", handleDisplayChange);
       }
     };
   }, []);
@@ -437,9 +455,46 @@ export function PreFlightCheck({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // L'examen exige obligatoirement 1 seul écran et une webcam réelle certifiée (simulation strictement interdite en natif)
+  // Audit des processus système (anti-prise en main à distance, capture d'écran et VM)
+  useEffect(() => {
+    let mounted = true;
+    const runProcessAudit = async () => {
+      if (!isTauri) {
+        if (mounted) {
+          setProcessAudit({
+            is_clean: true,
+            detected_apps: [],
+            vm_suspected: false,
+            message: "Audit logiciel complet actif dans l'application de bureau.",
+          });
+        }
+        return;
+      }
+      try {
+        const raw = await invoke<unknown>("verifier_processus_interdits");
+        const parsed = ProcessAuditResultSchema.safeParse(raw);
+        if (mounted && parsed.success) {
+          setProcessAudit(parsed.data);
+        }
+      } catch {
+        // Ne pas bloquer en cas d'erreur transitoire de lecture OS
+      }
+    };
+
+    void runProcessAudit();
+    const id = setInterval(runProcessAudit, 4000);
+    return () => {
+      mounted = false;
+      clearInterval(id);
+    };
+  }, [isTauri]);
+
+  // L'examen exige obligatoirement 1 seul écran, une webcam réelle certifiée et un environnement logiciel conforme
   const allChecksPass =
-    hardware.singleMonitor && hardware.cameraReady && !isSimulatedStream;
+    hardware.singleMonitor &&
+    hardware.cameraReady &&
+    !isSimulatedStream &&
+    (!isTauri || processAudit.is_clean);
 
   const handleStartExam = async () => {
     if (!allChecksPass || !agreed) return;
@@ -575,11 +630,8 @@ export function PreFlightCheck({
                   <span>Aperçu dans Navigateur Web</span>
                 </div>
                 <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                  Vous visualisez l'interface dans un navigateur ordinaire. Pour activer le verrouillage réel de l'OS (Alt+Tab, captures d'écran, confinement matériel), lancez l'application native.
+                  Vous visualisez l'interface dans un navigateur ordinaire. Pour composer en conditions officielles (plein écran verrouillé et protection du poste), ouvrez l'application installée AgoraExam.
                 </p>
-                <div className="pt-1 text-xs font-mono text-amber-300 font-semibold">
-                  Commande : <span className="bg-amber-950/80 px-2 py-0.5 rounded border border-amber-800">npm run tauri dev</span>
-                </div>
               </div>
             ) : (
               <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-200 text-xs sm:text-sm flex items-center gap-3">
@@ -716,6 +768,51 @@ export function PreFlightCheck({
                     : "Autorisation requise pour composer."}
                 </p>
               </div>
+            </div>
+
+            {/* Carte 3 : Intégrité Logicielle (Anti-Remote Desktop / Capture / VM) */}
+            <div
+              className={`rounded-2xl border p-4 sm:p-5 transition-colors ${
+                processAudit.is_clean
+                  ? "border-zinc-800 bg-zinc-950/60"
+                  : "border-rose-500/40 bg-rose-500/10"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl shrink-0 ${
+                      processAudit.is_clean
+                        ? "bg-zinc-800 text-zinc-100"
+                        : "bg-rose-500/20 text-rose-400"
+                    }`}
+                  >
+                    <ShieldCheck size={18} />
+                  </div>
+                  <div>
+                    <span className="text-sm font-bold block text-zinc-100">
+                      Environnement logiciel
+                    </span>
+                    <span className="text-xs text-zinc-400 font-mono">
+                      {processAudit.is_clean
+                        ? "Conforme (aucun outil interdit)"
+                        : `${processAudit.detected_apps.length || 1} anomalie(s) détectée(s)`}
+                    </span>
+                  </div>
+                </div>
+                {processAudit.is_clean ? (
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
+                    <Check size={14} />
+                  </span>
+                ) : (
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-500/20 text-rose-400 shrink-0">
+                    <AlertTriangle size={14} />
+                  </span>
+                )}
+              </div>
+              <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-zinc-300">
+                {processAudit.message}
+              </p>
             </div>
 
             {/* Zone de Cadrage Vidéo & Viseur Optique */}

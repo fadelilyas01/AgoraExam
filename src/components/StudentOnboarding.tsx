@@ -72,7 +72,7 @@ export function LiveDiagnosticWidget({
       else if (ua.includes("linux")) setDetectedOs("linux");
       else setDetectedOs("windows");
 
-      const isExtended = (window.screen as any).isExtended ?? false;
+      const isExtended = Boolean(window.screen.isExtended);
       setScreenInfo({
         width: window.screen.width,
         height: window.screen.height,
@@ -121,7 +121,10 @@ export function LiveDiagnosticWidget({
       setMicActive(true);
 
       // Web Audio API VU-mètre
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        throw new Error("AudioContext indisponible");
+      }
       const audioCtx = new AudioCtx();
       audioContextRef.current = audioCtx;
       const analyser = audioCtx.createAnalyser();
@@ -146,10 +149,10 @@ export function LiveDiagnosticWidget({
       };
 
       updateVolume();
-    } catch (err: any) {
-      console.warn("Échec activation média :", err);
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : "";
       setCameraError(
-        err.name === "NotAllowedError"
+        errName === "NotAllowedError"
           ? "Autorisation refusée par le navigateur. Cliquez sur l'icône de cadenas dans la barre d'adresse pour autoriser la caméra et le micro."
           : "Aucun capteur vidéo ou micro disponible, ou le capteur est occupé par une autre application (Zoom, Teams, Discord)."
       );

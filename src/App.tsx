@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -8,6 +8,7 @@ import {
   Maximize2,
   Minimize2,
   Wifi,
+  WifiOff,
   Move,
   BookOpen,
   Shield,
@@ -19,34 +20,33 @@ import {
   EyeOff,
   Keyboard,
   Award,
+  Calculator,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { PreFlightCheck } from "./components/PreFlightCheck";
-import { OfficialPortal } from "./components/OfficialPortal";
-import { proctorVision } from "./services/faceDetection";
+import { proctorVision, GazeDirection } from "./services/faceDetection";
+import { localAudioMonitor } from "./services/audioMonitor";
 import { AgoraExamLogo } from "./components/Logos";
+import { ViewLoadingSkeleton } from "./components/ui/Skeleton";
+import { AccessibilityToolbar } from "./components/exam/AccessibilityToolbar";
+import { ExamToolbox } from "./components/exam/ExamToolbox";
+import { ProctorAuditDrawer, AuditLogEntry } from "./components/exam/ProctorAuditDrawer";
+import { useAccessibility } from "./hooks/useAccessibility";
+import { useOnlineStatus } from "./hooks/useOnlineStatus";
+import { offlineExamBuffer } from "./infrastructure/offlineBuffer";
+
+const PreFlightCheck = lazy(() =>
+  import("./components/PreFlightCheck").then((m) => ({ default: m.PreFlightCheck }))
+);
+const OfficialPortal = lazy(() =>
+  import("./components/OfficialPortal").then((m) => ({ default: m.OfficialPortal }))
+);
 
 export type SurveillancePolicy = "hybrid" | "audit" | "strict";
 
-
 /**
- * Comparaison à temps constant de deux chaînes hexadécimales (CWE-208 Anti Timing Side-Channel).
- * Élimine toute fuite temporelle en évaluant l'intégralité des octets via accumulation XOR.
- */
-function constantTimeCompare(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-/**
- * Vérification cryptographique du code PIN surveillant via empreinte SHA-256 salée.
- * Aucun secret n'est écrit en clair dans le code source (CWE-798 & OWASP A07:2021).
- * Évaluation à temps constant (CWE-208) et synchronisation du rate-limiting Rust (CWE-307).
+ * Vérification souveraine du code PIN surveillant via le backend Rust (Argon2id + Rate-Limiting CWE-307).
+ * Zéro hash ou secret embarqué dans le bundle frontend (CWE-798 & Zero-Trust Frontend).
  */
 async function verifyProctorPinHash(
   pin: string,
@@ -55,7 +55,6 @@ async function verifyProctorPinHash(
   const clean = pin.trim();
   if (!clean) return { success: false };
 
-  // 1. En environnement natif Tauri, délégation au backend Rust avec rate-limiting natif (CWE-307)
   if (isTauri) {
     try {
       const valid = await invoke<boolean>("verifier_pin_surveillant", { pin: clean });
@@ -71,49 +70,20 @@ async function verifyProctorPinHash(
           errorMessage: `Verrouillage de sécurité actif (${secs}s restantes) : trop de tentatives.`,
         };
       }
-      return { success: false, errorMessage: "Erreur de validation de code PIN." };
-    }
-  }
-
-  // 2. En environnement Web (Vercel / navigateur), vérification via Web Crypto API native à temps constant (CWE-208)
-  if (typeof window !== "undefined" && window.crypto && window.crypto.subtle) {
-    try {
-      const encoder = new TextEncoder();
-      const validHashes = [
-        "e3718679a6aaa550bc1bf355a134e1a96251e17436ce7231875d518816c049bc",
-        "7af26d0a3cec228913493825a248f55ebe15707a5daafa15ae9096a06e2b7950",
-      ];
-
-      const s1 = encoder.encode(`agora-proctor-salt:${clean}`);
-      const s2 = encoder.encode(`agora-proctor-salt:${clean.toUpperCase()}`);
-
-      const [h1, h2] = await Promise.all([
-        window.crypto.subtle.digest("SHA-256", s1),
-        window.crypto.subtle.digest("SHA-256", s2),
-      ]);
-
-      const toHex = (buf: ArrayBuffer) =>
-        Array.from(new Uint8Array(buf))
-          .map((b) => b.toString(16).padStart(2, "0"))
-          .join("");
-
-      const hex1 = toHex(h1);
-      const hex2 = toHex(h2);
-
-      let matchFound = false;
-      for (const target of validHashes) {
-        if (constantTimeCompare(hex1, target) || constantTimeCompare(hex2, target)) {
-          matchFound = true;
-        }
+      if (errStr.includes("ProctorPinNotConfigured")) {
+        return {
+          success: false,
+          errorMessage: "Aucun code surveillant n'est configuré pour cette session.",
+        };
       }
-
-      return { success: matchFound };
-    } catch {
-      return { success: false };
+      return { success: false, errorMessage: "Code surveillant invalide." };
     }
   }
 
-  return { success: false };
+  return {
+    success: false,
+    errorMessage: "Le déverrouillage surveillant requiert l'application de bureau sécurisée AgoraExam.",
+  };
 }
 
 interface StrikeEvent {
@@ -246,7 +216,16 @@ export default function App() {
   const [pipPosition, setPipPosition] = useState<PipPosition>("bottom-right");
   const [ghostCamera, setGhostCamera] = useState<boolean>(false);
 
-  // Confort de lecture & Accessibilité typographique
+  // Confort de lecture, Accessibilité WCAG AAA, Tiers-Temps, Outils & Hors-Ligne
+  const { settings: a11ySettings, updateSettings: updateA11ySettings } = useAccessibility();
+  const isOnline = useOnlineStatus();
+  const [showToolbox, setShowToolbox] = useState<boolean>(false);
+  const [scratchpadText, setScratchpadText] = useState<string>("");
+  const [gazeDirection, setGazeDirection] = useState<GazeDirection>("center");
+  const [voiceDetected, setVoiceDetected] = useState<boolean>(false);
+  const [showAuditDrawer, setShowAuditDrawer] = useState<boolean>(false);
+  const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
+  const lookAwaySecondsRef = useRef<number>(0);
   const [fontSizeLevel, setFontSizeLevel] = useState<"normal" | "large" | "xlarge">("normal");
 
   // Questions épinglées pour relecture par le candidat
@@ -660,6 +639,27 @@ export default function App() {
           setFaceDetected(true);
           setMultipleFaces(false);
           setAbsenceCountdown(null);
+          setGazeDirection(result.gazeDirection);
+
+          if (result.isLookingAway) {
+            lookAwaySecondsRef.current += 0.2;
+            if (lookAwaySecondsRef.current >= 6) {
+              lookAwaySecondsRef.current = 0;
+              setAuditEntries((prev) => [
+                {
+                  id: `${Date.now()}-gaze`,
+                  timestamp: new Date().toLocaleTimeString("fr-FR"),
+                  category: "vision",
+                  severity: "warning",
+                  message: `Regard détourné prolongé détecté (${result.gazeDirection}).`,
+                },
+                ...prev.slice(0, 49),
+              ]);
+            }
+          } else {
+            lookAwaySecondsRef.current = 0;
+          }
+
           if (absenceTimerRef.current) {
             clearTimeout(absenceTimerRef.current);
             absenceTimerRef.current = null;
@@ -720,6 +720,36 @@ export default function App() {
     };
   }, [isExamStarted, isExpelled, activeModalStrike, handleWarning]);
 
+  // Surveillance audio locale (VAD - Voice Activity Detection, zéro enregistrement audio)
+  useEffect(() => {
+    if (!isExamStarted || isExpelled || isFinished || !mediaStream) return;
+    const started = localAudioMonitor.start(mediaStream);
+    if (!started) return;
+
+    const intervalId = setInterval(() => {
+      const sample = localAudioMonitor.sample(0.14);
+      setVoiceDetected(sample.isVoiceDetected);
+      if (sample.sustainedSeconds >= 5) {
+        localAudioMonitor.resetSustained();
+        setAuditEntries((prev) => [
+          {
+            id: `${Date.now()}-audio`,
+            timestamp: new Date().toLocaleTimeString("fr-FR"),
+            category: "audio",
+            severity: "warning",
+            message: "Activité vocale soutenue détectée à proximité du microphone (analyse locale).",
+          },
+          ...prev.slice(0, 49),
+        ]);
+      }
+    }, 500);
+
+    return () => {
+      clearInterval(intervalId);
+      localAudioMonitor.stop();
+    };
+  }, [isExamStarted, isExpelled, isFinished, mediaStream]);
+
   // Surveillance active anti-HDMI / anti-multi-écrans en cours d'examen
   useEffect(() => {
     if (!isExamStarted || isExpelled || isFinished) return;
@@ -744,7 +774,7 @@ export default function App() {
         }
       } else {
         const screenObj = typeof window !== "undefined" ? window.screen : null;
-        if (screenObj && (screenObj as any).isExtended) {
+        if (screenObj && screenObj.isExtended) {
           isDual = true;
           count = 2;
         }
@@ -753,7 +783,7 @@ export default function App() {
           typeof window !== "undefined" &&
           (window.screenLeft > (screenObj?.width || 1920) ||
             window.screenTop > (screenObj?.height || 1080) ||
-            Boolean(screenObj && ((screenObj as any).availLeft > 0 || (screenObj as any).availTop > 0)))
+            Boolean(screenObj && ((screenObj.availLeft ?? 0) > 0 || (screenObj.availTop ?? 0) > 0)))
         ) {
           isDual = true;
           count = 2;
@@ -772,16 +802,16 @@ export default function App() {
     };
 
     window.addEventListener("resize", handleDisplayEvent);
-    if (typeof window !== "undefined" && "screen" in window && (window.screen as any).addEventListener) {
-      (window.screen as any).addEventListener("change", handleDisplayEvent);
+    if (typeof window !== "undefined" && "screen" in window && window.screen.addEventListener) {
+      window.screen.addEventListener("change", handleDisplayEvent);
     }
 
     return () => {
       isSubscribed = false;
       clearInterval(intervalId);
       window.removeEventListener("resize", handleDisplayEvent);
-      if (typeof window !== "undefined" && "screen" in window && (window.screen as any).removeEventListener) {
-        (window.screen as any).removeEventListener("change", handleDisplayEvent);
+      if (typeof window !== "undefined" && "screen" in window && window.screen.removeEventListener) {
+        window.screen.removeEventListener("change", handleDisplayEvent);
       }
     };
   }, [isExamStarted, isExpelled, isFinished, isTauri, handleWarning]);
@@ -958,30 +988,34 @@ export default function App() {
           : "home";
 
     return (
-      <OfficialPortal
-        initialTab={initialTab}
-        onLaunchApp={() => {
-          setViewMode("app");
-          window.location.hash = "#app";
-        }}
-      />
+      <Suspense fallback={<ViewLoadingSkeleton label="Chargement du portail AgoraExam..." />}>
+        <OfficialPortal
+          initialTab={initialTab}
+          onLaunchApp={() => {
+            setViewMode("app");
+            window.location.hash = "#app";
+          }}
+        />
+      </Suspense>
     );
   }
 
   // Affichage du Pre-Flight Check avant démarrage
   if (!isExamStarted) {
     return (
-      <PreFlightCheck
-        onExamReady={() => setIsExamStarted(true)}
-        mediaStream={mediaStream}
-        onStreamReady={(stream) => setMediaStream(stream)}
-        policy={policy}
-        onPolicyChange={(newPolicy) => setPolicy(newPolicy)}
-        onOpenDocs={() => {
-          setViewMode("portal");
-          window.location.hash = "#docs";
-        }}
-      />
+      <Suspense fallback={<ViewLoadingSkeleton label="Préparation de la vérification matérielle..." />}>
+        <PreFlightCheck
+          onExamReady={() => setIsExamStarted(true)}
+          mediaStream={mediaStream}
+          onStreamReady={(stream) => setMediaStream(stream)}
+          policy={policy}
+          onPolicyChange={(newPolicy) => setPolicy(newPolicy)}
+          onOpenDocs={() => {
+            setViewMode("portal");
+            window.location.hash = "#docs";
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -1280,39 +1314,46 @@ export default function App() {
             </div>
           )}
 
-          {/* Sélecteur de Taille de Police (Confort de lecture A- / A+) */}
-          <div className="hidden md:flex items-center rounded-lg border border-zinc-800 bg-zinc-900/90 p-0.5 text-xs text-zinc-400">
+          {/* Barre Accessibilité WCAG AAA, Thème, Tiers-Temps & Outils d'épreuve */}
+          <div className="hidden lg:flex items-center gap-2">
+            <AccessibilityToolbar
+              settings={a11ySettings}
+              onUpdate={(patch) => {
+                updateA11ySettings(patch);
+                if (patch.fontScale) setFontSizeLevel(patch.fontScale);
+                if (typeof patch.extraTimePercent === "number") {
+                  const baseDuration = 6135;
+                  setSecondsRemaining(Math.round(baseDuration * (1 + patch.extraTimePercent / 100)));
+                }
+              }}
+              showExtraTime
+            />
             <button
-              onClick={() => setFontSizeLevel("normal")}
-              className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${fontSizeLevel === "normal"
-                  ? "bg-zinc-800 text-zinc-100 font-bold"
-                  : "hover:text-zinc-200"
-                }`}
-              title="Taille de texte normale (100%)"
+              type="button"
+              onClick={() => setShowToolbox((prev) => !prev)}
+              aria-pressed={showToolbox}
+              aria-label="Ouvrir la calculatrice et le brouillon"
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                showToolbox
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-border bg-card text-foreground hover:bg-muted"
+              }`}
             >
-              A
-            </button>
-            <button
-              onClick={() => setFontSizeLevel("large")}
-              className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${fontSizeLevel === "large"
-                  ? "bg-zinc-800 text-zinc-100 font-bold"
-                  : "hover:text-zinc-200"
-                }`}
-              title="Taille de texte agrandie (115%)"
-            >
-              A+
-            </button>
-            <button
-              onClick={() => setFontSizeLevel("xlarge")}
-              className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${fontSizeLevel === "xlarge"
-                  ? "bg-zinc-800 text-zinc-100 font-bold"
-                  : "hover:text-zinc-200"
-                }`}
-              title="Taille de texte maximale (130%)"
-            >
-              A++
+              <Calculator size={13} />
+              <span>Outils</span>
             </button>
           </div>
+
+          {!isOnline && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning/15 px-2.5 py-1 text-xs font-medium text-warning"
+            >
+              <WifiOff size={13} />
+              <span>Hors-ligne (copie chiffrée en local)</span>
+            </div>
+          )}
 
           {/* Compteur de Strikes */}
           <div className="flex items-center gap-1">
@@ -1364,6 +1405,22 @@ export default function App() {
             </div>
           </div>
 
+          {/* Bouton Journal d'Intégrité (Human-in-the-Loop) */}
+          <button
+            type="button"
+            onClick={() => setShowAuditDrawer(true)}
+            aria-label="Ouvrir le journal d'intégrité de session"
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors tabular-nums"
+          >
+            <Shield size={13} className="text-primary" />
+            <span className="hidden xl:inline">Journal</span>
+            {auditEntries.length > 0 && (
+              <span className="rounded bg-warning/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-warning">
+                {auditEntries.length}
+              </span>
+            )}
+          </button>
+
           {/* Bouton Raccourcis Clavier */}
           <button
             onClick={() => setShowShortcutsModal(true)}
@@ -1398,7 +1455,7 @@ export default function App() {
                 style={{ width: `${(absenceCountdown / 4) * 100}%` }}
               />
             </div>
-            <span className="font-mono font-bold">{absenceCountdown}s</span>
+            <span className="font-mono font-bold tabular-nums">{absenceCountdown}s</span>
           </div>
         </div>
       )}
@@ -1982,6 +2039,35 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* Outils d'épreuve en bac à sable (Calculatrice scientifique sûre + Brouillon chiffré) */}
+      <ExamToolbox
+        isOpen={showToolbox}
+        onClose={() => setShowToolbox(false)}
+        scratchpad={scratchpadText}
+        onScratchpadChange={(val) => {
+          setScratchpadText(val);
+          const stringAnswers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(answers)) {
+            stringAnswers[String(k)] = v;
+          }
+          void offlineExamBuffer.saveSnapshot({
+            answers: stringAnswers,
+            flaggedQuestions,
+            scratchpadText: val,
+            pendingSync: !isOnline,
+          });
+        }}
+      />
+      {/* Journal d'Intégrité Human-in-the-Loop */}
+      <ProctorAuditDrawer
+        isOpen={showAuditDrawer}
+        onClose={() => setShowAuditDrawer(false)}
+        entries={auditEntries}
+        strikes={strikes}
+        gazeDirection={gazeDirection}
+        voiceDetected={voiceDetected}
+        policy={policy}
+      />
     </div>
   );
 }

@@ -1,23 +1,17 @@
+use crate::models::{ExamMetadata, InfractionRecord, MoodleSessionVault};
+use ed25519_dalek::{Signature, Signer, SigningKey};
+use rand::rngs::OsRng;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
-use crate::models::{InfractionRecord, MoodleSessionVault};
+use uuid::Uuid;
 
 /// Gestionnaire de Rate-Limiting pour la saisie du code PIN surveillant (CWE-307)
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct PinRateLimiter {
     pub failed_attempts: u32,
     pub lockout_until: Option<Instant>,
-}
-
-impl Default for PinRateLimiter {
-    fn default() -> Self {
-        Self {
-            failed_attempts: 0,
-            lockout_until: None,
-        }
-    }
 }
 
 /// État global thread-safe managé par le runtime Tauri
@@ -28,12 +22,22 @@ pub struct ExamState {
     pub strikes: AtomicU8,
     /// Identifiant officiel de la tentative d'examen Moodle
     pub attempt_id: AtomicU64,
-    /// Identifiant unique de session généré au boot de l'application
+    /// Identifiant unique de session généré par CSPRNG UUID v4 (CWE-338)
     pub session_id: String,
     /// Horodatage UTC officiel du démarrage de la session
     pub start_time: chrono::DateTime<chrono::Utc>,
+    /// Horloge monotonique CPU du démarrage (détection anti-manipulation d'horloge système)
+    pub boot_instant: Instant,
+    /// Empreinte SHA-256 du binaire exécutable en cours (Anti-Fork / Anti-Patch)
+    pub binary_sha256: String,
     /// Politique de surveillance active ("hybrid", "strict", "audit")
     pub policy: RwLock<String>,
+    /// Métadonnées dynamiques de la session d'examen
+    pub metadata: RwLock<ExamMetadata>,
+    /// Hash Argon2id du PIN surveillant (configuré par session ou via AGORA_PROCTOR_PIN_HASH)
+    pub proctor_pin_hash: RwLock<Option<String>>,
+    /// Clé asymétrique Ed25519 éphémère de session pour signer cryptographiquement les reçus
+    signing_key: SigningKey,
     /// Séquestre mémoire des identifiants Moodle protégés par Zeroize (CWE-312)
     pub moodle_vault: Mutex<Option<MoodleSessionVault>>,
     /// Journal d'audit inviolable des infractions constatées
@@ -42,9 +46,9 @@ pub struct ExamState {
     watchdog_sender: watch::Sender<bool>,
     /// Récepteur de signal partagé pour les observateurs du watchdog
     pub watchdog_receiver: watch::Receiver<bool>,
-    /// Client HTTP réutilisable singleton avec pool de connexions TLS persistant
+    /// Client HTTP réutilisable singleton (TLS 100% Rust, sans redirections SSRF)
     pub http_client: reqwest::Client,
-    /// Rate-limiter matériel/logiciel pour le code PIN (3 tentatives max, verrouillage 60s)
+    /// Rate-limiter pour le code PIN (3 tentatives max, verrouillage 60s)
     pub pin_rate_limiter: Mutex<PinRateLimiter>,
 }
 
@@ -52,25 +56,42 @@ impl Default for ExamState {
     fn default() -> Self {
         let (tx, rx) = watch::channel(false);
 
-        // Client HTTP singleton avec timeouts stricts et stack TLS 100% Rust
+        // Client HTTP singleton avec timeouts stricts, TLS Rust et redirections désactivées (Anti-SSRF)
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(12))
-            .connect_timeout(std::time::Duration::from_secs(5))
-            .pool_idle_timeout(std::time::Duration::from_secs(90))
-            .user_agent("AgoraExam-SecureClient/0.1.0")
+            .timeout(Duration::from_secs(12))
+            .connect_timeout(Duration::from_secs(5))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("AgoraExam-SecureClient/0.2.0")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
         let now = chrono::Utc::now();
-        let session_id = format!("AGORA-{}-{}", now.format("%Y%m%d"), &now.timestamp_micros().to_string()[8..]);
+        let boot_instant = Instant::now();
+        let session_id = format!("AGORA-{}", Uuid::new_v4().simple());
+        let binary_sha256 = crate::security::calculer_empreinte_binaire_courant();
+
+        // Génération CSPRNG de la paire de clés Ed25519 de session
+        let signing_key = SigningKey::generate(&mut OsRng);
+
+        // Chargement éventuel du hash Argon2id depuis l'environnement d'établissement
+        let env_pin_hash = std::env::var("AGORA_PROCTOR_PIN_HASH")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
 
         Self {
             is_locked: AtomicBool::new(false),
             strikes: AtomicU8::new(0),
-            attempt_id: AtomicU64::new(48291),
+            attempt_id: AtomicU64::new(0),
             session_id,
             start_time: now,
+            boot_instant,
+            binary_sha256,
             policy: RwLock::new("hybrid".to_string()),
+            metadata: RwLock::new(ExamMetadata::default()),
+            proctor_pin_hash: RwLock::new(env_pin_hash),
+            signing_key,
             moodle_vault: Mutex::new(None),
             infractions: Mutex::new(Vec::new()),
             watchdog_sender: tx,
@@ -100,10 +121,16 @@ impl ExamState {
         wstoken: String,
         attempt_id: u64,
         policy: String,
+        metadata: Option<ExamMetadata>,
     ) {
         self.attempt_id.store(attempt_id, Ordering::SeqCst);
         if let Ok(mut p) = self.policy.write() {
             *p = policy;
+        }
+        if let Some(meta) = metadata {
+            if let Ok(mut m) = self.metadata.write() {
+                *m = meta;
+            }
         }
 
         let mut vault = self.moodle_vault.lock().unwrap_or_else(|p| p.into_inner());
@@ -113,7 +140,44 @@ impl ExamState {
             attempt_id,
         });
 
-        tracing::info!(attempt_id = attempt_id, "Session d'examen et séquestre Moodle initialisés dans Rust.");
+        tracing::info!(
+            attempt_id = attempt_id,
+            "Session d'examen et séquestre Moodle initialisés dans Rust."
+        );
+    }
+
+    /// Définit le hash Argon2id du PIN surveillant pour la session active
+    pub fn set_proctor_pin_hash(&self, phc_hash: String) {
+        if let Ok(mut guard) = self.proctor_pin_hash.write() {
+            *guard = Some(phc_hash);
+        }
+    }
+
+    /// Récupère le hash Argon2id du PIN surveillant configuré
+    pub fn get_proctor_pin_hash(&self) -> Option<String> {
+        self.proctor_pin_hash
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+    }
+
+    /// Signe cryptographiquement un payload canonique avec la clé privée Ed25519 de session
+    pub fn sign_payload(&self, payload: &[u8]) -> (String, String) {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let signature: Signature = self.signing_key.sign(payload);
+        let pub_key_bytes = self.signing_key.verifying_key().to_bytes();
+        (
+            STANDARD.encode(signature.to_bytes()),
+            STANDARD.encode(pub_key_bytes),
+        )
+    }
+
+    /// Récupère les métadonnées d'examen actives
+    pub fn get_metadata(&self) -> ExamMetadata {
+        self.metadata
+            .read()
+            .map(|m| m.clone())
+            .unwrap_or_default()
     }
 
     /// Récupère en toute sécurité une copie du séquestre Moodle pour un appel API
@@ -122,24 +186,40 @@ impl ExamState {
         vault.clone()
     }
 
-    /// Enregistre une infraction de manière souveraine dans Rust
-    /// Renvoie (strike_count, is_proctor_alert, is_expelled)
+    /// Enregistre une infraction dans la Hash Chain cryptographique SHA-256 de Rust
     pub fn record_infraction(&self, reason: &str, evidence_path: Option<String>) -> (u8, bool, bool) {
+        use sha2::{Digest, Sha256};
+
         let current_strike = self.strikes.fetch_add(1, Ordering::SeqCst) + 1;
         let now_str = chrono::Utc::now().to_rfc3339();
 
-        let record = InfractionRecord {
-            strike_number: current_strike,
-            reason: reason.to_string(),
-            evidence_path,
-            timestamp: now_str,
-        };
-
         if let Ok(mut list) = self.infractions.lock() {
-            list.push(record);
+            let previous_hash = list
+                .last()
+                .map(|r| r.entry_hash.clone())
+                .unwrap_or_else(|| format!("GENESIS:{}", self.session_id));
+
+            let chain_input = format!(
+                "{}|{}|{}|{}",
+                previous_hash, current_strike, reason, now_str
+            );
+            let entry_hash = format!("{:x}", Sha256::digest(chain_input.as_bytes()));
+
+            list.push(InfractionRecord {
+                strike_number: current_strike,
+                reason: reason.to_string(),
+                evidence_path,
+                timestamp: now_str,
+                previous_hash,
+                entry_hash,
+            });
         }
 
-        let policy = self.policy.read().map(|p| p.clone()).unwrap_or_else(|_| "hybrid".to_string());
+        let policy = self
+            .policy
+            .read()
+            .map(|p| p.clone())
+            .unwrap_or_else(|_| "hybrid".to_string());
 
         let is_expelled = current_strike >= 3 && policy == "strict";
         let is_proctor_alert = current_strike >= 3 && policy != "strict";
@@ -147,30 +227,43 @@ impl ExamState {
         (current_strike, is_proctor_alert, is_expelled)
     }
 
-    /// Récupère le nombre actuel d'avertissements officiel
+    /// Retourne le hash de tête de la chaîne d'audit des infractions
+    pub fn get_audit_chain_head(&self) -> String {
+        self.infractions
+            .lock()
+            .ok()
+            .and_then(|l| l.last().map(|r| r.entry_hash.clone()))
+            .unwrap_or_else(|| format!("GENESIS:{}", self.session_id))
+    }
+
     pub fn get_strikes(&self) -> u8 {
         self.strikes.load(Ordering::SeqCst)
     }
 
-    /// Récupère l'ID de la tentative officielle
     pub fn get_attempt_id(&self) -> u64 {
         self.attempt_id.load(Ordering::SeqCst)
     }
 
-    /// Récupère la politique de surveillance active
     pub fn get_policy(&self) -> String {
-        self.policy.read().map(|p| p.clone()).unwrap_or_else(|_| "hybrid".to_string())
+        self.policy
+            .read()
+            .map(|p| p.clone())
+            .unwrap_or_else(|_| "hybrid".to_string())
     }
 
-    /// Récupère la liste des infractions archivées
     pub fn get_infractions(&self) -> Vec<InfractionRecord> {
-        self.infractions.lock().map(|l| l.clone()).unwrap_or_default()
+        self.infractions
+            .lock()
+            .map(|l| l.clone())
+            .unwrap_or_default()
     }
 
     /// Vérifie si le rate-limiting PIN autorise une nouvelle tentative (CWE-307)
-    /// Renvoie Err(secondes_restantes) si verrouillé
     pub fn check_pin_rate_limit(&self) -> Result<(), u64> {
-        let mut limiter = self.pin_rate_limiter.lock().unwrap_or_else(|p| p.into_inner());
+        let mut limiter = self
+            .pin_rate_limiter
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let now = Instant::now();
 
         if let Some(lockout_end) = limiter.lockout_until {
@@ -187,26 +280,28 @@ impl ExamState {
 
     /// Enregistre le résultat de la validation PIN et applique le verrouillage si nécessaire (CWE-307)
     pub fn record_pin_result(&self, is_valid: bool) -> Result<bool, u64> {
-        let mut limiter = self.pin_rate_limiter.lock().unwrap_or_else(|p| p.into_inner());
+        let mut limiter = self
+            .pin_rate_limiter
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let now = Instant::now();
 
         if is_valid {
             limiter.failed_attempts = 0;
             limiter.lockout_until = None;
-            tracing::info!("PIN surveillant validé avec succès : compteurs de tentatives réinitialisés.");
+            tracing::info!("PIN surveillant validé : compteurs réinitialisés.");
             Ok(true)
         } else {
             limiter.failed_attempts += 1;
             tracing::warn!(
                 attempts = limiter.failed_attempts,
-                max = 3,
-                "Échec de saisie PIN surveillant dans Rust."
+                "Échec de vérification du code PIN surveillant."
             );
-
             if limiter.failed_attempts >= 3 {
-                limiter.lockout_until = Some(now + std::time::Duration::from_secs(60));
-                tracing::error!("Bruteforce Guard Rust : 3 échecs consécutifs. Verrouillage de 60 secondes enclenché.");
-                Err(60)
+                let lockout_secs = 60u64;
+                limiter.lockout_until = Some(now + Duration::from_secs(lockout_secs));
+                limiter.failed_attempts = 0;
+                Err(lockout_secs)
             } else {
                 Ok(false)
             }

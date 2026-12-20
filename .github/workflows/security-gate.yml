@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   security-scan:
-    name: Security & Vulnerability Scan
+    name: Security, Tests & Build Gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -34,6 +34,9 @@ jobs:
 
       - name: Dependency Security Audit (Zero-Tolerance)
         run: npm audit
+
+      - name: Run Frontend Unit Tests
+        run: npm test
 
       - name: TypeScript TypeCheck & Production Build
         run: npm run build

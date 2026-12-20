@@ -11,6 +11,37 @@ pub struct HardwareCheckResult {
     pub message: String,
 }
 
+/// Résultat de l'audit des processus système (Anti-Remote Desktop / Capture / VM)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessAuditResult {
+    pub is_clean: bool,
+    pub detected_apps: Vec<String>,
+    pub vm_suspected: bool,
+    pub message: String,
+}
+
+/// Métadonnées officielles d'une session d'examen
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExamMetadata {
+    pub institution: String,
+    pub exam_code: String,
+    pub exam_title: String,
+    pub candidate_id: String,
+    pub total_questions: usize,
+}
+
+impl Default for ExamMetadata {
+    fn default() -> Self {
+        Self {
+            institution: "Établissement d'Enseignement Supérieur".to_string(),
+            exam_code: "SESSION-STANDARD".to_string(),
+            exam_title: "Évaluation Surveillée".to_string(),
+            candidate_id: "CANDIDAT-NON-ASSIGNE".to_string(),
+            total_questions: 8,
+        }
+    }
+}
+
 /// Notification d'avertissement transmise au frontend
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StrikeNotification {
@@ -31,13 +62,15 @@ pub struct ProctorAlertNotification {
     pub status: String,
 }
 
-/// Événement d'infraction consigné dans l'historique sécurisé de Rust
+/// Événement d'infraction consigné dans la chaîne cryptographique (Hash Chain SHA-256) de Rust
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InfractionRecord {
     pub strike_number: u8,
     pub reason: String,
     pub evidence_path: Option<String>,
     pub timestamp: String,
+    pub previous_hash: String,
+    pub entry_hash: String,
 }
 
 /// Résultat officiel retourné par le moteur Rust lors d'une infraction
@@ -60,10 +93,14 @@ pub struct MoodleSessionVault {
     pub attempt_id: u64,
 }
 
-/// Données du reçu officiel scellé cryptographiquement par Rust (CWE-345)
+/// Données du reçu officiel scellé cryptographiquement par Rust (SHA-256 + Ed25519 + Empreinte Binaire)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SealedReceiptResult {
     pub seal_digest: String,
+    pub ed25519_signature: String,
+    pub ed25519_public_key: String,
+    pub binary_sha256: String,
+    pub audit_chain_head: String,
     pub session_id: String,
     pub attempt_id: u64,
     pub timestamp: String,

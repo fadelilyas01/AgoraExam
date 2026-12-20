@@ -16,7 +16,13 @@ export default defineConfig(async () => ({
     strictPort: true,
     host: true,
   },
+  optimizeDeps: {
+    esbuildOptions: {
+      target: "es2022",
+    },
+  },
   esbuild: {
+    target: "es2022",
     // Supprime automatiquement les logs et débogueurs dans le bundle de production
     drop: process.env.NODE_ENV === "production" ? ["console", "debugger"] : [],
   },

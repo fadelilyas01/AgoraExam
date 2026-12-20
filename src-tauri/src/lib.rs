@@ -1,17 +1,21 @@
 #![forbid(unsafe_code)]
 
+pub mod config_file;
 pub mod error;
 pub mod evidence;
 pub mod kiosk;
 pub mod models;
 pub mod moodle;
+pub mod security;
 pub mod state;
 
+use config_file::SignedAgoraExamConfig;
 use error::ProctorError;
 use models::{
-    HardwareCheckResult, InfractionResult, ProctorAlertNotification, SealedReceiptResult,
-    StrikeNotification,
+    ExamMetadata, HardwareCheckResult, InfractionResult, ProcessAuditResult,
+    ProctorAlertNotification, SealedReceiptResult, StrikeNotification,
 };
+use security::SecurityPostureReport;
 use state::ExamState;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -28,6 +32,82 @@ async fn verifier_materiel(app: AppHandle) -> Result<HardwareCheckResult, Procto
     kiosk::verifier_ecrans_physiques(&app)
 }
 
+/// Audite les processus actifs de l'OS (contrôle à distance, capture d'écran, machine virtuelle)
+#[tauri::command]
+async fn verifier_processus_interdits() -> Result<ProcessAuditResult, ProctorError> {
+    tokio::task::spawn_blocking(kiosk::auditer_processus_systeme)
+        .await
+        .map_err(|_| ProctorError::WindowError)
+}
+
+/// Évalue la posture anti-intrusion complète : Proxy MITM, VM, Horloge monotonique et Empreinte Binaire
+#[tauri::command]
+async fn verifier_posture_securite(
+    state: tauri::State<'_, ExamState>,
+) -> Result<SecurityPostureReport, ProctorError> {
+    let boot_instant = state.boot_instant;
+    let boot_utc = state.start_time;
+    let binary_sha256 = state.binary_sha256.clone();
+
+    let process_audit = tokio::task::spawn_blocking(kiosk::auditer_processus_systeme)
+        .await
+        .map_err(|_| ProctorError::WindowError)?;
+
+    Ok(security::evaluer_posture_securite(
+        boot_instant,
+        boot_utc,
+        process_audit.vm_suspected,
+        &binary_sha256,
+    ))
+}
+
+/// Charge et vérifie un fichier de configuration signé .agoraexam (modèle .seb sans serveur distant)
+#[tauri::command]
+async fn charger_config_signee(
+    state: tauri::State<'_, ExamState>,
+    signed_config: SignedAgoraExamConfig,
+) -> Result<String, ProctorError> {
+    let is_valid = config_file::verifier_config_signee(&signed_config)
+        .map_err(|e| ProctorError::ReceiptSerializationError(e))?;
+
+    if !is_valid {
+        return Err(ProctorError::ReceiptSerializationError(
+            "Signature Ed25519 du fichier .agoraexam invalide".to_string(),
+        ));
+    }
+
+    let safe_url = moodle::valider_url_moodle_avec_dns(&signed_config.payload.allowed_moodle_url).await?;
+
+    if let Some(pin_hash) = signed_config.payload.proctor_pin_argon2_hash.clone() {
+        if !pin_hash.trim().is_empty() {
+            state.set_proctor_pin_hash(pin_hash);
+        }
+    }
+
+    let meta = ExamMetadata {
+        institution: signed_config.payload.institution.clone(),
+        exam_code: signed_config.payload.exam_code.clone(),
+        exam_title: signed_config.payload.exam_title.clone(),
+        candidate_id: state.session_id.clone(),
+        total_questions: 8,
+    };
+
+    if let Ok(mut m) = state.metadata.write() {
+        *m = meta;
+    }
+    if let Ok(mut p) = state.policy.write() {
+        *p = signed_config.payload.policy.clone();
+    }
+
+    let config_key = config_file::calculer_config_key_hash(
+        &safe_url,
+        &signed_config.payload,
+        &state.binary_sha256,
+    );
+
+    Ok(config_key)
+}
+
 /// Verrouille l'application en mode Kiosk au démarrage effectif de l'examen et purge le presse-papier
 #[tauri::command]
 #[tracing::instrument(skip(app, state))]
@@ -42,29 +122,46 @@ async fn verrouiller_examen(
     Ok(())
 }
 
-/// Initialise la session d'examen et stocke le token Moodle sous séquestre sécurisé (CWE-312 & CWE-798)
+/// Initialise la session d'examen et stocke le token Moodle sous séquestre sécurisé (CWE-312 & CWE-918)
 #[tauri::command]
-#[tracing::instrument(skip(state, wstoken))]
+#[tracing::instrument(skip(state, wstoken, proctor_pin_hash))]
 async fn initialiser_session_examen(
     state: tauri::State<'_, ExamState>,
     moodle_url: String,
     wstoken: String,
     attempt_id: u64,
     policy: String,
+    metadata: Option<ExamMetadata>,
+    proctor_pin_hash: Option<String>,
 ) -> Result<String, ProctorError> {
+    if let Some(hash) = proctor_pin_hash {
+        if !hash.trim().is_empty() {
+            state.set_proctor_pin_hash(hash);
+        }
+    }
+
     let clean_url = moodle_url.trim();
     if clean_url.is_empty() {
+        if let Some(meta) = metadata {
+            if let Ok(mut m) = state.metadata.write() {
+                *m = meta;
+            }
+        }
         return Ok("Session locale initialisée sans rattachement LMS".into());
     }
 
-    let safe_url = moodle::valider_url_moodle(clean_url)?;
-    state.init_session(safe_url, wstoken, attempt_id, policy);
+    // Validation syntaxique + résolution DNS anti-SSRF
+    let safe_url = moodle::valider_url_moodle_avec_dns(clean_url).await?;
+    state.init_session(safe_url, wstoken, attempt_id, policy, metadata);
 
-    tracing::info!(attempt_id = attempt_id, "Session Moodle sous séquestre Rust configurée.");
+    tracing::info!(
+        attempt_id = attempt_id,
+        "Session Moodle sous séquestre Rust configurée."
+    );
     Ok("Session sécurisée Moodle initialisée avec succès".into())
 }
 
-/// Purge le presse-papier du système d'exploitation pour bloquer les tentatives de collage
+/// Purge le presse-papier du système d'exploitation nativement
 #[tauri::command]
 #[tracing::instrument(skip(app))]
 async fn vider_presse_papier(app: AppHandle) -> Result<(), ProctorError> {
@@ -98,7 +195,9 @@ async fn enregistrer_infraction(
     let current_strike_peek = state.get_strikes() + 1;
 
     let evidence_path = if let Some(img) = image_base64 {
-        evidence::sauvegarder_preuve_async(&app, attempt_id, current_strike_peek, &img, &motif).await.ok()
+        evidence::sauvegarder_preuve_async(&app, attempt_id, current_strike_peek, &img, &motif)
+            .await
+            .ok()
     } else {
         None
     };
@@ -137,18 +236,21 @@ async fn enregistrer_infraction(
     }
 
     if is_expelled {
-        // En mode strict, déclencher souverainement l'expulsion sans dépendre du frontend
         if let Some(vault) = state.get_moodle_vault() {
             let _ = moodle::expulser_avec_retry(
                 &state.http_client,
                 &vault.safe_url,
                 &vault.wstoken,
                 vault.attempt_id,
-            ).await;
+            )
+            .await;
         }
 
         state.set_locked(false);
-        let _ = app.emit("exam_terminated", "Examen clôturé pour infraction répétée (Mode Strict)");
+        let _ = app.emit(
+            "exam_terminated",
+            "Examen clôturé pour infraction répétée (Mode Strict)",
+        );
     }
 
     Ok(InfractionResult {
@@ -173,12 +275,15 @@ async fn expulser_etudiant(
     attempt_id: Option<u64>,
     motif: String,
 ) -> Result<String, ProctorError> {
-    tracing::error!(motif = %motif, "EXPULSION ÉTUDIANT DÉCLENCHÉE - Clôture immédiate sur Moodle");
+    tracing::error!(
+        motif = %motif,
+        "EXPULSION ÉTUDIANT DÉCLENCHÉE - Clôture immédiate sur Moodle"
+    );
 
     let (safe_url, token, att_id) = if let Some(vault) = state.get_moodle_vault() {
         (vault.safe_url.clone(), vault.wstoken.clone(), vault.attempt_id)
     } else if let (Some(url), Some(tok), Some(att)) = (moodle_url, wstoken, attempt_id) {
-        let clean_url = moodle::valider_url_moodle(&url)?;
+        let clean_url = moodle::valider_url_moodle_avec_dns(&url).await?;
         (clean_url, tok, att)
     } else {
         return Err(ProctorError::NoActiveMoodleSession);
@@ -236,7 +341,7 @@ async fn alerter_surveillant(
         attempt_id = attempt_id,
         strike = strike_count,
         motif = %motif,
-        "ALERTE SURVEILLANT HUMAIN ENVOYÉE (Human-in-the-Loop - Examen maintenu actif)"
+        "ALERTE SURVEILLANT HUMAIN ENVOYÉE (Human-in-the-Loop)"
     );
 
     let notification = ProctorAlertNotification {
@@ -254,7 +359,7 @@ async fn alerter_surveillant(
     Ok(())
 }
 
-/// Scelle cryptographiquement les résultats et l'audit trail de l'examen dans le backend Rust (CWE-345)
+/// Scelle cryptographiquement les résultats (SHA-256 + Signature asymétrique Ed25519) dans Rust
 #[tauri::command]
 #[tracing::instrument(skip(app, state, answers))]
 async fn sceller_resultats_examen(
@@ -268,34 +373,37 @@ async fn sceller_resultats_examen(
     let attempt_id = state.get_attempt_id();
     let strikes_count = state.get_strikes();
     let policy_applied = state.get_policy();
+    let meta = state.get_metadata();
     let now = chrono::Utc::now();
     let timestamp_iso = now.to_rfc3339();
 
     let clean_obs = if student_observation.trim().is_empty() {
-        "Aucune observation signalée par l'étudiant".to_string()
+        "Aucune observation signalée par le candidat".to_string()
     } else {
         student_observation.trim().to_string()
     };
 
     let receipt_canonical_json = serde_json::json!({
         "certification": "AgoraExam Academic Integrity Official Receipt",
-        "protocolVersion": "2.4-Sovereign-Edge",
+        "protocolVersion": "3.1-AntiTamper-Ed25519",
         "sessionId": state.session_id,
-        "institution": "Université Numérique & Plateforme Moodle",
+        "binarySha256": state.binary_sha256,
+        "auditChainHead": state.get_audit_chain_head(),
+        "institution": meta.institution,
         "exam": {
-            "code": "ALG402",
-            "title": "Algorithmique Avancée & Structures de Données",
+            "code": meta.exam_code,
+            "title": meta.exam_title,
             "attemptId": attempt_id,
         },
         "candidate": {
-            "id": format!("ETU-2026-{}", attempt_id),
-            "confinementStatus": "Strict Kiosk Lock (Tauri v2 Native Verified)",
+            "id": meta.candidate_id,
+            "confinementStatus": "Confinement natif vérifié",
         },
         "submission": {
             "timestamp": timestamp_iso,
             "formattedDate": now.format("%d/%m/%Y %H:%M:%S UTC").to_string(),
             "questionsAnswered": answers.len(),
-            "totalQuestions": 8,
+            "totalQuestions": meta.total_questions,
             "answersSummary": answers,
             "strikesCount": strikes_count,
             "policyApplied": policy_applied,
@@ -308,55 +416,73 @@ async fn sceller_resultats_examen(
         .map_err(|e| ProctorError::ReceiptSerializationError(e.to_string()))?;
 
     let seal_digest = format!("{:x}", Sha256::digest(&raw_bytes));
+    let (ed25519_signature, ed25519_public_key) = state.sign_payload(&raw_bytes);
 
-    // Sauvegarde asynchrone sécurisée du reçu et du hash sur disque
     let app_data_dir = app
         .path()
         .app_data_dir()
         .unwrap_or_else(|_| PathBuf::from("./evidence"));
     let exam_evidence_dir = app_data_dir.join("evidence").join(attempt_id.to_string());
-    let _ = tokio::fs::create_dir_all(&exam_evidence_dir).await;
+
+    tokio::fs::create_dir_all(&exam_evidence_dir)
+        .await
+        .map_err(|e| ProctorError::EvidenceStorageError(format!("Création dossier impossible: {}", e)))?;
 
     let receipt_file = exam_evidence_dir.join(format!("official_receipt_{}.json", attempt_id));
-    let sha256_file = exam_evidence_dir.join(format!("official_receipt_{}.sha256", attempt_id));
+    let sig_file = exam_evidence_dir.join(format!("official_receipt_{}.sig", attempt_id));
 
-    let _ = tokio::fs::write(&receipt_file, &raw_bytes).await;
-    let _ = tokio::fs::write(&sha256_file, format!("{}  official_receipt_{}.json\n", seal_digest, attempt_id)).await;
+    let sig_manifest = format!(
+        "sha256: {}\ned25519_sig: {}\ned25519_pub: {}\n",
+        seal_digest, ed25519_signature, ed25519_public_key
+    );
 
-    let relative_path = format!("evidence/{}/official_receipt_{}.json", attempt_id, attempt_id);
+    tokio::try_join!(
+        tokio::fs::write(&receipt_file, &raw_bytes),
+        tokio::fs::write(&sig_file, sig_manifest)
+    )
+    .map_err(|e| ProctorError::EvidenceStorageError(format!("Écriture du reçu impossible: {}", e)))?;
+
+    let relative_path = format!(
+        "evidence/{}/official_receipt_{}.json",
+        attempt_id, attempt_id
+    );
 
     Ok(SealedReceiptResult {
         seal_digest,
+        ed25519_signature,
+        ed25519_public_key,
+        binary_sha256: state.binary_sha256.clone(),
+        audit_chain_head: state.get_audit_chain_head(),
         session_id: state.session_id.clone(),
         attempt_id,
         timestamp: timestamp_iso,
         strikes_count,
         policy_applied,
-        total_questions: 8,
+        total_questions: meta.total_questions,
         answers_summary: answers,
         student_observation: clean_obs,
-        confinement_status: "Strict Kiosk Lock (Tauri v2 Native Verified)".into(),
+        confinement_status: "Confinement natif vérifié".into(),
         receipt_file_path: Some(relative_path),
     })
 }
 
-/// Vérifie cryptographiquement le code PIN surveillant sans secret en clair,
-/// à temps constant (CWE-208) et protégé contre le bruteforce IPC par rate-limiting natif (CWE-307)
+/// Vérifie cryptographiquement le code PIN surveillant via Argon2id + Rate-Limiting natif (CWE-307)
 #[tauri::command]
 #[tracing::instrument(skip(state, pin))]
 async fn verifier_pin_surveillant(
     state: tauri::State<'_, ExamState>,
     pin: String,
 ) -> Result<bool, ProctorError> {
-    // 1. Contrôle préalable du verrouillage temporel
     if let Err(remaining) = state.check_pin_rate_limit() {
         return Err(ProctorError::PinRateLimitExceeded(remaining));
     }
 
-    // 2. Comparaison à temps constant
-    let is_valid = kiosk::verifier_pin_surveillant(&pin);
+    let expected_hash = state
+        .get_proctor_pin_hash()
+        .ok_or(ProctorError::ProctorPinNotConfigured)?;
 
-    // 3. Enregistrement et application du verrouillage si 3 échecs consécutifs
+    let is_valid = kiosk::verifier_pin_argon2id(&pin, &expected_hash);
+
     match state.record_pin_result(is_valid) {
         Ok(valid) => Ok(valid),
         Err(lockout_secs) => Err(ProctorError::PinRateLimitExceeded(lockout_secs)),
@@ -372,6 +498,9 @@ pub fn run() {
         .manage(ExamState::default())
         .invoke_handler(tauri::generate_handler![
             verifier_materiel,
+            verifier_processus_interdits,
+            verifier_posture_securite,
+            charger_config_signee,
             verrouiller_examen,
             initialiser_session_examen,
             vider_presse_papier,
@@ -389,58 +518,62 @@ pub fn run() {
                 tracing::info!("Application AgoraExam initialisée.");
             }
 
-            // Démarrage du Watchdog Kiosk natif piloté par signal
             let app_handle = app.handle().clone();
             let rx = app.state::<ExamState>().watchdog_receiver.clone();
             kiosk::demarrer_watchdog_kiosk(app_handle, rx);
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            match event {
-                WindowEvent::CloseRequested { api, .. } => {
-                    let app_handle = window.app_handle();
-                    let is_locked = app_handle
-                        .try_state::<ExamState>()
-                        .map(|state| state.is_locked())
-                        .unwrap_or(false);
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                let app_handle = window.app_handle();
+                let is_locked = app_handle
+                    .try_state::<ExamState>()
+                    .map(|state| state.is_locked())
+                    .unwrap_or(false);
 
-                    if is_locked {
-                        api.prevent_close();
-                        tracing::warn!("Tentative de fermeture non autorisée bloquée par le mode Kiosk.");
-                        let _ = window.emit("security_violation", "Fermeture interdite pendant l'examen");
-                    }
+                if is_locked {
+                    api.prevent_close();
+                    tracing::warn!("Tentative de fermeture bloquée par le mode Kiosk.");
+                    let _ = window.emit(
+                        "security_violation",
+                        "Fermeture interdite pendant l'examen",
+                    );
                 }
-
-                WindowEvent::Focused(is_focused) => {
-                    let app_handle = window.app_handle();
-                    let is_locked = app_handle
-                        .try_state::<ExamState>()
-                        .map(|state| state.is_locked())
-                        .unwrap_or(false);
-
-                    if is_locked && !is_focused {
-                        tracing::warn!("Perte de focus de la fenêtre d'examen détectée ! Recapture forcée.");
-                        let _ = window.emit("window_focus_lost", "L'étudiant a quitté la fenêtre active");
-
-                        let win = window.clone();
-                        tauri::async_runtime::spawn(async move {
-                            for _ in 0..3 {
-                                let _ = win.unminimize();
-                                let _ = win.set_always_on_top(true);
-                                let _ = win.set_focus();
-                                tokio::time::sleep(tokio::time::Duration::from_millis(80)).await;
-                            }
-                        });
-                    }
-                }
-
-                _ => {}
             }
+
+            WindowEvent::Focused(is_focused) => {
+                let app_handle = window.app_handle();
+                let is_locked = app_handle
+                    .try_state::<ExamState>()
+                    .map(|state| state.is_locked())
+                    .unwrap_or(false);
+
+                if is_locked && !is_focused {
+                    tracing::warn!("Perte de focus détectée : purge presse-papier et recapture forcée.");
+                    kiosk::purger_presse_papier(app_handle);
+                    let _ = window.emit(
+                        "window_focus_lost",
+                        "Le candidat a quitté la fenêtre active",
+                    );
+
+                    let win = window.clone();
+                    tauri::async_runtime::spawn(async move {
+                        for _ in 0..3 {
+                            let _ = win.unminimize();
+                            let _ = win.set_always_on_top(true);
+                            let _ = win.set_focus();
+                            tokio::time::sleep(tokio::time::Duration::from_millis(80)).await;
+                        }
+                    });
+                }
+            }
+
+            _ => {}
         });
 
     if let Err(err) = app.run(tauri::generate_context!()) {
-        eprintln!("Erreur fatale lors de l'exécution de l'application AgoraExam : {err}");
+        eprintln!("Erreur fatale lors de l'exécution d'AgoraExam : {err}");
         std::process::exit(1);
     }
 }

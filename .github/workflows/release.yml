@@ -119,6 +119,25 @@ jobs:
           $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($msi) { Copy-Item $msi.FullName "artifacts/AgoraExam.msi" }
 
+      - name: Generate Real SHA-256 Checksums (Linux/macOS)
+        if: matrix.os-type != 'windows'
+        run: |
+          cd artifacts
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum * > SHA256SUMS-${{ matrix.os-type }}.txt
+          else
+            shasum -a 256 * > SHA256SUMS-${{ matrix.os-type }}.txt
+          fi
+
+      - name: Generate Real SHA-256 Checksums (Windows)
+        if: matrix.os-type == 'windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path "artifacts" -File | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Path "artifacts/SHA256SUMS-windows.txt" -Encoding UTF8
+
       - name: Upload Artifacts to Release
         uses: softprops/action-gh-release@v2
         env:

@@ -1,8 +1,20 @@
 # ==============================================================================
-# AgoraExam - GitHub CODEOWNERS
-# Définition des propriétaires de code pour la gouvernance Open-Source
+# AgoraExam — Gouvernance & Protection du Code Open-Source (CODEOWNERS)
 # ==============================================================================
+# Toute Pull Request ou modification de fichier dans ce dépôt exige
+# obligatoirement la revue et l'approbation explicite de @fadelilyas01.
 
-# Toute contribution, pull request ou modification sur l'ensemble du projet
-# requiert impérativement la revue et l'approbation formelle de @fadelilyas01
 * @fadelilyas01
+/.github/ @fadelilyas01
+/.github/CODEOWNERS @fadelilyas01
+/.github/workflows/ @fadelilyas01
+/src-tauri/ @fadelilyas01
+/src-tauri/src/security.rs @fadelilyas01
+/src-tauri/src/kiosk.rs @fadelilyas01
+/src-tauri/src/moodle.rs @fadelilyas01
+/src-tauri/src/config_file.rs @fadelilyas01
+/src-tauri/tauri.conf.json @fadelilyas01
+/src/ @fadelilyas01
+/package.json @fadelilyas01
+/package-lock.json @fadelilyas01
+/vercel.json @fadelilyas01

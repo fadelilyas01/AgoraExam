@@ -1,37 +1,45 @@
 {
-  "name": "agora-exam",
-  "private": true,
-  "version": "0.1.0",
-  "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "vercel-build": "tsc && vite build",
-    "preview": "vite preview",
-    "tauri": "tauri"
-  },
-  "dependencies": {
-    "@mediapipe/tasks-vision": "^0.10.14",
-    "@tauri-apps/api": "^2.0.0",
-    "@tauri-apps/plugin-opener": "^2.0.0",
-    "clsx": "^2.1.1",
-    "lucide-react": "^0.453.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "tailwind-merge": "^2.5.4"
-  },
-  "devDependencies": {
-    "@tauri-apps/cli": "^2.0.0",
-    "@types/react": "^18.3.11",
-    "@types/react-dom": "^18.3.1",
-    "@vitejs/plugin-react": "^4.3.2",
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.4.47",
-    "tailwindcss": "^3.4.14",
-    "typescript": "^5.6.3",
-    "vite": "^6.4.5"
-  },
-  "overrides": {
-    "esbuild": "^0.28.2"
-  }
+    "name":  "agora-exam",
+    "private":  true,
+    "version":  "0.2.0",
+    "type":  "module",
+    "scripts":  {
+                    "dev":  "vite",
+                    "build":  "tsc \u0026\u0026 vite build",
+                    "vercel-build":  "tsc \u0026\u0026 vite build",
+                    "preview":  "vite preview",
+                    "test":  "vitest run",
+                    "tauri":  "tauri"
+                },
+    "dependencies":  {
+                         "@fontsource/inter":  "^5.3.2",
+                         "@fontsource/jetbrains-mono":  "^5.3.1",
+                         "@mediapipe/tasks-vision":  "^0.10.14",
+                         "@tauri-apps/api":  "^2.0.0",
+                         "@tauri-apps/plugin-opener":  "^2.0.0",
+                         "clsx":  "^2.1.1",
+                         "lucide-react":  "^0.453.0",
+                         "react":  "^18.3.1",
+                         "react-dom":  "^18.3.1",
+                         "tailwind-merge":  "^2.5.4",
+                         "zod":  "^4.6.7"
+                     },
+    "devDependencies":  {
+                            "@tauri-apps/cli":  "^2.0.0",
+                            "@testing-library/jest-dom":  "^8.0.0",
+                            "@testing-library/react":  "^16.3.3",
+                            "@types/react":  "^18.3.11",
+                            "@types/react-dom":  "^18.3.1",
+                            "@vitejs/plugin-react":  "^4.3.2",
+                            "autoprefixer":  "^10.4.20",
+                            "jsdom":  "^29.1.1",
+                            "postcss":  "^8.4.47",
+                            "tailwindcss":  "^3.4.14",
+                            "typescript":  "^5.6.3",
+                            "vite":  "^6.4.5",
+                            "vitest":  "^5.1.2"
+                        },
+    "overrides":  {
+                      "esbuild":  "^0.28.2"
+                  }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "agora-exam"
-version = "0.1.0"
+version = "0.2.0"
 description = "Navigateur securise et e-proctoring pour examens Moodle"
 authors = ["AgoraExam Team"]
 edition = "2021"
@@ -19,7 +19,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Client HTTP asynchrone avec stack TLS 100% Rust (rustls/ring)
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-tokio = { version = "1.38", features = ["full"] }
+# Features Tokio minimales pour optimiser la taille binaire et le temps de compilation
+tokio = { version = "1.38", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "net"] }
 thiserror = "1.0"
 zeroize = { version = "1.8", features = ["derive"] }
 chrono = { version = "0.4", features = ["serde"] }
@@ -27,3 +28,18 @@ sha2 = "0.10"
 base64 = "0.22"
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Securite cryptographique : Argon2id (PIN), Ed25519 (Signature recus), CSPRNG & UUID v4
+argon2 = "0.5"
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+rand = "0.8"
+uuid = { version = "1.10", features = ["v4"] }
+# Durcissement OS : detection processus interdits / VM et purge presse-papier native
+sysinfo = "0.31"
+arboard = "3.4"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"
+panic = "abort"
