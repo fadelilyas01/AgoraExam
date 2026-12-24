@@ -28,14 +28,16 @@ sha2 = "0.10"
 base64 = "0.22"
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-# Securite cryptographique : Argon2id (PIN), Ed25519 (Signature recus), CSPRNG & UUID v4
+# Securite cryptographique : Argon2id (PIN/KDF), AES-256-GCM (Vault), Ed25519 (Signature), CSPRNG & UUID v4
 argon2 = "0.5"
+aes-gcm = "0.10"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand = "0.8"
 uuid = { version = "1.10", features = ["v4"] }
-# Durcissement OS : detection processus interdits / VM et purge presse-papier native
+# Durcissement OS : detection processus interdits / VM, presse-papier natif et audio VAD natif (CPAL)
 sysinfo = "0.31"
 arboard = "3.4"
+cpal = "0.15"
 
 [profile.release]
 lto = true

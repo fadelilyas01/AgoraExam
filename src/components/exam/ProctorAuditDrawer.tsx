@@ -1,7 +1,8 @@
-import React, { useRef } from "react";
-import { Shield, X, Download, Eye, Mic, AlertTriangle, CheckCircle2 } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { Shield, X, Download, Eye, Mic, AlertTriangle, CheckCircle2, KeyRound, Gavel } from "lucide-react";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { GazeDirection } from "../../services/faceDetection";
+import { invoke } from "@tauri-apps/api/core";
 
 export interface AuditLogEntry {
   id: string;
@@ -19,6 +20,7 @@ interface ProctorAuditDrawerProps {
   gazeDirection: GazeDirection;
   voiceDetected: boolean;
   policy: "hybrid" | "audit" | "strict";
+  onArbitrationApplied?: (action: "dismiss" | "observe" | "expel", newStrikes: number, note: string) => void;
 }
 
 /**
@@ -32,11 +34,64 @@ export const ProctorAuditDrawer: React.FC<ProctorAuditDrawerProps> = ({
   gazeDirection,
   voiceDetected,
   policy,
+  onArbitrationApplied,
 }) => {
   const drawerRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(drawerRef, isOpen, onClose);
+  const [proctorPin, setProctorPin] = useState("");
+  const [arbitrationNote, setArbitrationNote] = useState("");
+  const [arbitrationBusy, setArbitrationBusy] = useState(false);
+  const [arbitrationFeedback, setArbitrationFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
   if (!isOpen) return null;
+
+  const handleArbitration = async (action: "dismiss" | "observe" | "expel") => {
+    if (arbitrationBusy) return;
+    if (proctorPin.trim().length < 4) {
+      setArbitrationFeedback({
+        type: "error",
+        text: "Saisissez le code PIN surveillant pour valider la décision d'arbitrage.",
+      });
+      return;
+    }
+
+    setArbitrationBusy(true);
+    setArbitrationFeedback(null);
+    try {
+      const isTauri = typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
+      if (isTauri) {
+        const [newStrikes] = await invoke<[number, boolean]>("arbitrer_infraction_surveillant", {
+          pin: proctorPin.trim(),
+          action,
+          note: arbitrationNote.trim(),
+        });
+        onArbitrationApplied?.(action, newStrikes, arbitrationNote.trim());
+        setArbitrationFeedback({
+          type: "ok",
+          text:
+            action === "dismiss"
+              ? "Avertissements acquittés et consignés dans le coffre-fort chiffré."
+              : action === "observe"
+                ? "Observation surveillant consignée sans interrompre la composition."
+                : "Expulsion validée et scellée par le moteur natif.",
+        });
+      } else {
+        setArbitrationFeedback({
+          type: "error",
+          text: "L'arbitrage natif authentifié par PIN requiert l'application de bureau AgoraExam.",
+        });
+      }
+      setProctorPin("");
+      setArbitrationNote("");
+    } catch {
+      setArbitrationFeedback({
+        type: "error",
+        text: "Code PIN refusé ou verrouillage temporaire actif. Vérifiez vos identifiants surveillant.",
+      });
+    } finally {
+      setArbitrationBusy(false);
+    }
+  };
 
   const exportAuditJson = () => {
     const payload = {
@@ -161,6 +216,73 @@ export const ProctorAuditDrawer: React.FC<ProctorAuditDrawerProps> = ({
                 <p className="text-xs text-foreground leading-relaxed">{entry.message}</p>
               </div>
             ))
+          )}
+        </div>
+
+        {/* Arbitrage Surveillant Local Human-in-the-Loop (Issue #1 — 100% autonome sans serveur distant) */}
+        <div className="border-t border-border bg-muted/20 p-4 space-y-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <Gavel size={14} className="text-primary" />
+            <span>Arbitrage Surveillant Local (PIN requis)</span>
+          </div>
+          <div className="grid grid-cols-1 gap-2">
+            <div className="relative">
+              <KeyRound size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="password"
+                value={proctorPin}
+                onChange={(e) => setProctorPin(e.target.value)}
+                placeholder="Code PIN surveillant"
+                aria-label="Code PIN surveillant pour arbitrage"
+                autoComplete="off"
+                className="w-full rounded-md border border-border bg-background pl-8 pr-3 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              />
+            </div>
+            <input
+              type="text"
+              value={arbitrationNote}
+              onChange={(e) => setArbitrationNote(e.target.value)}
+              placeholder="Note de commission (ex : faux positif vérifié)"
+              aria-label="Note d'arbitrage surveillant"
+              maxLength={500}
+              className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              disabled={arbitrationBusy}
+              onClick={() => handleArbitration("dismiss")}
+              className="rounded-md border border-border bg-background px-2 py-1.5 text-[11px] font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              Acquitter
+            </button>
+            <button
+              type="button"
+              disabled={arbitrationBusy}
+              onClick={() => handleArbitration("observe")}
+              className="rounded-md border border-border bg-background px-2 py-1.5 text-[11px] font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              Observer
+            </button>
+            <button
+              type="button"
+              disabled={arbitrationBusy}
+              onClick={() => handleArbitration("expel")}
+              className="rounded-md bg-destructive px-2 py-1.5 text-[11px] font-semibold text-destructive-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              Expulser
+            </button>
+          </div>
+          {arbitrationFeedback && (
+            <p
+              role="status"
+              className={`text-[11px] font-medium ${
+                arbitrationFeedback.type === "ok" ? "text-primary" : "text-destructive"
+              }`}
+            >
+              {arbitrationFeedback.text}
+            </p>
           )}
         </div>
 
