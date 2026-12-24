@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod audio;
 pub mod config_file;
 pub mod error;
 pub mod evidence;
@@ -11,9 +12,11 @@ pub mod process_guard;
 pub mod sandbox;
 pub mod security;
 pub mod state;
+pub mod vault;
 
 use config_file::SignedAgoraExamConfig;
 use error::ProctorError;
+use evidence::EvidenceIntegrityReport;
 use models::{
     ExamMetadata, HardwareCheckResult, InfractionResult, ProcessAuditResult,
     ProctorAlertNotification, SealedReceiptResult, StrikeNotification,
@@ -223,15 +226,26 @@ async fn vider_presse_papier(app: AppHandle) -> Result<(), ProctorError> {
 
 /// Enregistre une capture webcam d'infraction comme preuve légale horodatée (Async I/O non-bloquant)
 #[tauri::command]
-#[tracing::instrument(skip(app, image_base64))]
+#[tracing::instrument(skip(app, state, image_base64))]
 async fn enregistrer_preuve(
     app: AppHandle,
+    state: tauri::State<'_, ExamState>,
     attempt_id: u64,
     strike_number: u8,
     image_base64: String,
     motif: String,
 ) -> Result<String, ProctorError> {
-    evidence::sauvegarder_preuve_async(&app, attempt_id, strike_number, &image_base64, &motif).await
+    let candidate_id = state.get_metadata().candidate_id;
+    evidence::sauvegarder_preuve_async(
+        &app,
+        attempt_id,
+        &candidate_id,
+        strike_number,
+        &image_base64,
+        &motif,
+        |bytes| state.sign_payload(bytes),
+    )
+    .await
 }
 
 /// Enregistre une infraction de manière souveraine dans Rust (Authoritative Strike Engine)
@@ -244,12 +258,21 @@ async fn enregistrer_infraction(
     image_base64: Option<String>,
 ) -> Result<InfractionResult, ProctorError> {
     let attempt_id = state.get_attempt_id();
+    let candidate_id = state.get_metadata().candidate_id;
     let current_strike_peek = state.get_strikes() + 1;
 
     let evidence_path = if let Some(img) = image_base64 {
-        evidence::sauvegarder_preuve_async(&app, attempt_id, current_strike_peek, &img, &motif)
-            .await
-            .ok()
+        evidence::sauvegarder_preuve_async(
+            &app,
+            attempt_id,
+            &candidate_id,
+            current_strike_peek,
+            &img,
+            &motif,
+            |bytes| state.sign_payload(bytes),
+        )
+        .await
+        .ok()
     } else {
         None
     };
@@ -535,6 +558,103 @@ async fn valider_navigation_url(
     Ok(state.is_navigation_url_allowed(&url))
 }
 
+/// Vérifie de manière autonome l'intégrité SHA-256 et Ed25519 d'un dossier de preuves (Issue #2 & #14)
+#[tauri::command]
+async fn verifier_integrite_preuves(
+    app: AppHandle,
+    attempt_id: u64,
+) -> Result<EvidenceIntegrityReport, ProctorError> {
+    evidence::verifier_integrite_dossier_preuves(&app, attempt_id).await
+}
+
+/// Démarre le moniteur acoustique natif CPAL en arrière-plan (Issue #15 — Privacy-by-Design)
+#[tauri::command]
+async fn demarrer_surveillance_audio_native(
+    app: AppHandle,
+    state: tauri::State<'_, ExamState>,
+) -> Result<bool, ProctorError> {
+    let flag = state.audio_monitor_active.clone();
+    audio::demarrer_moniteur_audio_natif(app, flag)
+        .map_err(ProctorError::EvidenceStorageError)
+}
+
+/// Arrête proprement le moniteur acoustique natif CPAL (Issue #15)
+#[tauri::command]
+async fn arreter_surveillance_audio_native(
+    state: tauri::State<'_, ExamState>,
+) -> Result<(), ProctorError> {
+    state
+        .audio_monitor_active
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Arbitrage humain local authentifié par PIN Argon2id (Issue #1 & #14 — zéro serveur distant)
+#[tauri::command]
+#[tracing::instrument(skip(app, state, pin))]
+async fn arbitrer_infraction_surveillant(
+    app: AppHandle,
+    state: tauri::State<'_, ExamState>,
+    pin: String,
+    action: String,
+    note: String,
+) -> Result<(u8, bool), ProctorError> {
+    if let Err(remaining) = state.check_pin_rate_limit() {
+        return Err(ProctorError::PinRateLimitExceeded(remaining));
+    }
+
+    let expected_hash = state
+        .get_proctor_pin_hash()
+        .ok_or(ProctorError::ProctorPinNotConfigured)?;
+
+    let is_valid = kiosk::verifier_pin_argon2id(&pin, &expected_hash);
+    match state.record_pin_result(is_valid) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(ProctorError::ReceiptSerializationError(
+                "Code PIN surveillant incorrect".into(),
+            ));
+        }
+        Err(lockout_secs) => return Err(ProctorError::PinRateLimitExceeded(lockout_secs)),
+    }
+
+    let (new_strikes, expelled) = state
+        .apply_proctor_arbitration(&action, &note)
+        .map_err(ProctorError::ReceiptSerializationError)?;
+
+    // Persistance chiffrée AES-256-GCM dans le coffre-fort local (app_data_dir/vault.enc)
+    let entries_snapshot = state
+        .vault_entries
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("./evidence"));
+    let vault_path = app_data_dir.join("vault.enc");
+    let _ = vault::write_encrypted_vault(&vault_path, &state.vault_key, &entries_snapshot).await;
+
+    if expelled {
+        if let Some(moodle_vault) = state.get_moodle_vault() {
+            let _ = moodle::expulser_avec_retry(
+                &state.http_client,
+                &moodle_vault.safe_url,
+                &moodle_vault.wstoken,
+                moodle_vault.attempt_id,
+            )
+            .await;
+        }
+        state.set_locked(false);
+        let _ = app.emit(
+            "exam_terminated",
+            "Examen clôturé par décision d'arbitrage du surveillant",
+        );
+    }
+
+    Ok((new_strikes, expelled))
+}
+
 /// Retourne le contenu d'un fichier .agoraexam ou lien agoraexam:// reçu au lancement OS (double-clic / deep-link)
 #[tauri::command]
 async fn recuperer_lancement_initial(
@@ -722,6 +842,10 @@ pub fn run() {
             recuperer_lancement_initial,
             charger_politique_dsi,
             valider_navigation_url,
+            verifier_integrite_preuves,
+            demarrer_surveillance_audio_native,
+            arreter_surveillance_audio_native,
+            arbitrer_infraction_surveillant,
             sauvegarder_etat_reprise,
             charger_etat_reprise,
             effacer_etat_reprise

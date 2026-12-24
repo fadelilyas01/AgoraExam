@@ -1,10 +1,11 @@
 use crate::models::{ExamMetadata, InfractionRecord, MoodleSessionVault};
 use crate::policy_loader::DsiPolicyPublicView;
 use crate::process_guard::{DetectedProcessInfo, ProcessBaseline};
+use crate::vault::{VaultAuditEntry, VaultSessionKey};
 use ed25519_dalek::{Signature, Signer, SigningKey};
 use rand::rngs::OsRng;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -64,6 +65,12 @@ pub struct ExamState {
     pub allowed_domains: RwLock<Vec<String>>,
     /// Vue publique de la politique DSI GPO/MDM chargée au boot (Issue #20)
     pub dsi_policy: RwLock<Option<DsiPolicyPublicView>>,
+    /// Clé AES-256-GCM éphémère (Argon2id + ZeroizeOnDrop) pour le coffre-fort local (Issue #14)
+    pub vault_key: VaultSessionKey,
+    /// Journal en mémoire des entrées persistées dans le coffre-fort chiffré (Issue #14)
+    pub vault_entries: Mutex<Vec<VaultAuditEntry>>,
+    /// Drapeau d'activation du moniteur audio natif CPAL (Issue #15)
+    pub audio_monitor_active: Arc<AtomicBool>,
 }
 
 impl Default for ExamState {
@@ -87,6 +94,10 @@ impl Default for ExamState {
 
         // Génération CSPRNG de la paire de clés Ed25519 de session
         let signing_key = SigningKey::generate(&mut OsRng);
+
+        // Dérivation Argon2id de la clé AES-256-GCM du coffre-fort local (Issue #14, zéro panic)
+        let vault_key = VaultSessionKey::generate_ephemeral()
+            .unwrap_or_else(|_| VaultSessionKey::from_csprng_fallback());
 
         // Chargement éventuel du hash Argon2id depuis l'environnement d'établissement
         let env_pin_hash = std::env::var("AGORA_PROCTOR_PIN_HASH")
@@ -118,6 +129,9 @@ impl Default for ExamState {
             initial_launch_arg: RwLock::new(None),
             allowed_domains: RwLock::new(Vec::new()),
             dsi_policy: RwLock::new(None),
+            vault_key,
+            vault_entries: Mutex::new(Vec::new()),
+            audio_monitor_active: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -403,6 +417,50 @@ impl ExamState {
             }
         }
     }
+
+    /// Ajoute une entrée dans le coffre-fort chiffré AES-256-GCM et retourne une copie pour persistance disque (Issue #14)
+    pub fn append_vault_entry(&self, category: &str, payload_json: String) -> Vec<VaultAuditEntry> {
+        let entry = VaultAuditEntry {
+            id: format!("VAULT-{}", Uuid::new_v4().simple()),
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            category: category.to_string(),
+            payload_json,
+        };
+        let mut guard = self
+            .vault_entries
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        guard.push(entry);
+        guard.clone()
+    }
+
+    /// Applique une décision d'arbitrage humain local authentifié par PIN (Issue #1 — Human-in-the-Loop)
+    /// Retourne `(nouveau_nombre_strikes, expulsion_validee)`.
+    pub fn apply_proctor_arbitration(&self, action: &str, note: &str) -> Result<(u8, bool), String> {
+        let clean_action = action.trim().to_lowercase();
+        let clean_note: String = note.trim().chars().take(500).collect();
+
+        let (new_strikes, expelled) = match clean_action.as_str() {
+            "dismiss" => {
+                self.strikes.store(0, Ordering::SeqCst);
+                (0u8, false)
+            }
+            "observe" => (self.strikes.load(Ordering::SeqCst), false),
+            "expel" => (self.strikes.load(Ordering::SeqCst), true),
+            _ => return Err("Action d'arbitrage non reconnue (dismiss, observe, expel)".into()),
+        };
+
+        let payload = serde_json::json!({
+            "action": clean_action,
+            "note": clean_note,
+            "strikes_after": new_strikes,
+            "expelled": expelled,
+        })
+        .to_string();
+        let _ = self.append_vault_entry("proctor_arbitration", payload);
+
+        Ok((new_strikes, expelled))
+    }
 }
 
 #[cfg(test)]
@@ -431,5 +489,36 @@ mod tests {
         assert!(!state.is_navigation_url_allowed("https://evil-moodle.univ.edu/"));
         assert!(!state.is_navigation_url_allowed("https://chatgpt.com/"));
         assert!(!state.is_navigation_url_allowed("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn test_proctor_arbitration_dismiss_observe_and_expel() {
+        let state = ExamState::default();
+        state.record_infraction("test_infraction_1", None);
+        state.record_infraction("test_infraction_2", None);
+        assert_eq!(state.get_strikes(), 2);
+
+        // Maintenir sous observation conserve les strikes
+        let (s1, exp1) = state
+            .apply_proctor_arbitration("observe", "Reflet lunettes vérifié")
+            .expect("observe ok");
+        assert_eq!(s1, 2);
+        assert!(!exp1);
+
+        // Acquitter réinitialise les strikes à 0
+        let (s2, exp2) = state
+            .apply_proctor_arbitration("dismiss", "Faux positif confirmé")
+            .expect("dismiss ok");
+        assert_eq!(s2, 0);
+        assert!(!exp2);
+
+        // Action inconnue refusée (Fail-Secure)
+        assert!(state.apply_proctor_arbitration("unknown", "").is_err());
+
+        // Expulsion explicite
+        let (_, exp3) = state
+            .apply_proctor_arbitration("expel", "Fraude avérée")
+            .expect("expel ok");
+        assert!(exp3);
     }
 }
