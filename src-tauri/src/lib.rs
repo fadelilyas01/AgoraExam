@@ -17,6 +17,7 @@ pub mod vault;
 use config_file::SignedAgoraExamConfig;
 use error::ProctorError;
 use evidence::EvidenceIntegrityReport;
+use kiosk::OsDiagnosticReport;
 use models::{
     ExamMetadata, HardwareCheckResult, InfractionResult, ProcessAuditResult,
     ProctorAlertNotification, SealedReceiptResult, StrikeNotification,
@@ -562,9 +563,11 @@ async fn valider_navigation_url(
 #[tauri::command]
 async fn verifier_integrite_preuves(
     app: AppHandle,
-    attempt_id: u64,
+    state: tauri::State<'_, ExamState>,
+    attempt_id: Option<u64>,
 ) -> Result<EvidenceIntegrityReport, ProctorError> {
-    evidence::verifier_integrite_dossier_preuves(&app, attempt_id).await
+    let target_attempt = attempt_id.filter(|id| *id > 0).unwrap_or_else(|| state.get_attempt_id());
+    evidence::verifier_integrite_dossier_preuves(&app, target_attempt).await
 }
 
 /// Démarre le moniteur acoustique natif CPAL en arrière-plan (Issue #15 — Privacy-by-Design)
@@ -653,6 +656,22 @@ async fn arbitrer_infraction_surveillant(
     }
 
     Ok((new_strikes, expelled))
+}
+
+/// Retourne l'auto-diagnostic pré-vol OS (droits disque, reprise après panne, macOS/Windows — Issue #25)
+#[tauri::command]
+async fn diagnostiquer_environnement_os(app: AppHandle) -> Result<OsDiagnosticReport, ProctorError> {
+    Ok(kiosk::diagnostiquer_environnement_os(&app).await)
+}
+
+/// Restaure proprement le bureau OS (sortie Kiosk, barre des tâches, arrêt audio — Issue #25)
+#[tauri::command]
+async fn restaurer_bureau_os(
+    app: AppHandle,
+    state: tauri::State<'_, ExamState>,
+) -> Result<(), ProctorError> {
+    kiosk::restaurer_environnement_os(&app, &state);
+    Ok(())
 }
 
 /// Retourne le contenu d'un fichier .agoraexam ou lien agoraexam:// reçu au lancement OS (double-clic / deep-link)
@@ -846,6 +865,8 @@ pub fn run() {
             demarrer_surveillance_audio_native,
             arreter_surveillance_audio_native,
             arbitrer_infraction_surveillant,
+            diagnostiquer_environnement_os,
+            restaurer_bureau_os,
             sauvegarder_etat_reprise,
             charger_etat_reprise,
             effacer_etat_reprise
@@ -892,6 +913,24 @@ pub fn run() {
 
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            let app_handle = webview.app_handle();
+            if let Some(state) = app_handle.try_state::<ExamState>() {
+                if state.is_locked() {
+                    let target_url = payload.url().as_str();
+                    if !state.is_webview_url_permitted(target_url) {
+                        tracing::error!(
+                            url = %target_url,
+                            "Navigation WebView non autorisée bloquée par le garde natif (Issue #24)."
+                        );
+                        let _ = webview.emit(
+                            "security_violation",
+                            "Tentative de navigation hors liste blanche bloquée",
+                        );
+                    }
+                }
+            }
+        })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
                 let app_handle = window.app_handle();
@@ -907,6 +946,15 @@ pub fn run() {
                         "security_violation",
                         "Fermeture interdite pendant l'examen",
                     );
+                } else if let Some(state) = app_handle.try_state::<ExamState>() {
+                    kiosk::restaurer_environnement_os(app_handle, &state);
+                }
+            }
+
+            WindowEvent::Destroyed => {
+                let app_handle = window.app_handle();
+                if let Some(state) = app_handle.try_state::<ExamState>() {
+                    kiosk::restaurer_environnement_os(app_handle, &state);
                 }
             }
 

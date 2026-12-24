@@ -191,6 +191,30 @@ impl ExamState {
             .any(|allowed| host_lower == *allowed || host_lower.ends_with(&format!(".{}", allowed)))
     }
 
+    /// Garde WebView natif Tauri (Issue #24) : autorise l'origine interne Tauri + domaines HTTPS whitelistés
+    pub fn is_webview_url_permitted(&self, url: &str) -> bool {
+        let trimmed = url.trim();
+        let Ok(parsed) = reqwest::Url::parse(trimmed) else {
+            return false;
+        };
+        let scheme = parsed.scheme();
+        let host = parsed.host_str().unwrap_or("").to_lowercase();
+
+        // Origine interne de l'application Tauri
+        if scheme == "tauri" && host == "localhost" {
+            return true;
+        }
+        if (scheme == "http" || scheme == "https") && host == "tauri.localhost" {
+            return true;
+        }
+        // Serveur Vite local autorisé uniquement en build de développement
+        if cfg!(debug_assertions) && scheme == "http" && (host == "localhost" || host == "127.0.0.1") {
+            return true;
+        }
+
+        self.is_navigation_url_allowed(trimmed)
+    }
+
     /// Active ou désactive le verrouillage d'examen et réveille le watchdog
     pub fn set_locked(&self, locked: bool) {
         self.is_locked.store(locked, Ordering::SeqCst);
@@ -520,5 +544,19 @@ mod tests {
             .apply_proctor_arbitration("expel", "Fraude avérée")
             .expect("expel ok");
         assert!(exp3);
+    }
+
+    #[test]
+    fn test_webview_url_guard_allows_app_origin_and_blocks_external() {
+        let state = ExamState::default();
+        state.set_allowed_domains(vec!["moodle.univ.edu".to_string()]);
+
+        assert!(state.is_webview_url_permitted("tauri://localhost/index.html"));
+        assert!(state.is_webview_url_permitted("http://tauri.localhost/"));
+        assert!(state.is_webview_url_permitted("https://moodle.univ.edu/mod/quiz/view.php"));
+
+        assert!(!state.is_webview_url_permitted("https://chatgpt.com/"));
+        assert!(!state.is_webview_url_permitted("file:///etc/passwd"));
+        assert!(!state.is_webview_url_permitted("javascript:alert(1)"));
     }
 }

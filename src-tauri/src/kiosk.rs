@@ -34,7 +34,32 @@ const VM_PROCESS_SIGNATURES: &[&str] = &[
     "qemu-ga",
 ];
 
-/// Diagnostique le nombre d'écrans physiques connectés (Anti-Dual Monitor)
+/// Signatures d'écrans virtuels logiciels, dongles HDMI ou écrans sans fil (Issue #24)
+const VIRTUAL_DISPLAY_SIGNATURES: &[(&str, &str)] = &[
+    ("displaylink", "DisplayLink (Écran virtuel USB)"),
+    ("virtual", "Pilote d'écran virtuel"),
+    ("miracast", "Miracast (Affichage sans fil)"),
+    ("airplay", "AirPlay (Affichage sans fil)"),
+    ("sidecar", "Apple Sidecar (iPad déporté)"),
+    ("duet", "Duet Display"),
+    ("spacedesk", "Spacedesk (Écran réseau)"),
+    ("splashtop", "Splashtop Virtual Display"),
+    ("iddsample", "Indirect Display Driver virtuel"),
+    ("dummy", "Dongle HDMI virtuel"),
+];
+
+/// Vérifie si un nom d'écran correspond à un adaptateur virtuel ou sans fil (Issue #24)
+pub fn detecter_ecran_virtuel(monitor_name: &str) -> Option<&'static str> {
+    let lower = monitor_name.to_lowercase();
+    for (sig, label) in VIRTUAL_DISPLAY_SIGNATURES {
+        if lower.contains(sig) {
+            return Some(*label);
+        }
+    }
+    None
+}
+
+/// Diagnostique le nombre d'écrans physiques connectés et bloque les écrans virtuels/sans fil (Anti-Dual Monitor)
 pub fn verifier_ecrans_physiques(app: &AppHandle) -> Result<HardwareCheckResult, ProctorError> {
     let main_window = app
         .get_webview_window("main")
@@ -49,6 +74,23 @@ pub fn verifier_ecrans_physiques(app: &AppHandle) -> Result<HardwareCheckResult,
         .and_then(|m| m.name())
         .cloned()
         .unwrap_or_else(|| "Écran principal".to_string());
+
+    for mon in &monitors {
+        if let Some(name) = mon.name() {
+            if let Some(virtual_label) = detecter_ecran_virtuel(name) {
+                tracing::warn!(monitor = %name, kind = %virtual_label, "Écran virtuel/sans fil détecté.");
+                return Ok(HardwareCheckResult {
+                    is_valid: false,
+                    monitor_count: count,
+                    primary_monitor_name: primary_name,
+                    message: format!(
+                        "Écran virtuel ou sans fil détecté ({}). Désactivez AirPlay, Sidecar ou tout écran virtuel avant de démarrer.",
+                        virtual_label
+                    ),
+                });
+            }
+        }
+    }
 
     if count > 1 {
         tracing::warn!(
@@ -65,13 +107,80 @@ pub fn verifier_ecrans_physiques(app: &AppHandle) -> Result<HardwareCheckResult,
             ),
         })
     } else {
-        tracing::info!("Vérification matérielle réussie : 1 seul écran détecté.");
+        tracing::info!("Vérification matérielle réussie : 1 seul écran physique détecté.");
         Ok(HardwareCheckResult {
             is_valid: true,
             monitor_count: count,
             primary_monitor_name: primary_name,
-            message: "Configuration matérielle validée (Écran unique).".into(),
+            message: "Configuration matérielle validée (Écran physique unique).".into(),
         })
+    }
+}
+
+/// Restauration OS garantie (Crash-Safe Cleanup — Issue #25) pour ne jamais bloquer le bureau sur Mac/Windows
+pub fn restaurer_environnement_os(app: &AppHandle, state: &crate::state::ExamState) {
+    state.set_locked(false);
+    state
+        .audio_monitor_active
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_fullscreen(false);
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.set_content_protected(false);
+    }
+    tracing::info!("Environnement OS restauré proprement (Crash-Safe Cleanup).");
+}
+
+/// Rapport d'auto-diagnostic pré-vol macOS / Windows / Linux (Issue #25)
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct OsDiagnosticReport {
+    pub os_name: String,
+    pub evidence_dir_writable: bool,
+    pub recovery_snapshot_present: bool,
+    pub ready: bool,
+    pub remediation_hint: String,
+}
+
+/// Vérifie l'état du système hôte avant le verrouillage Kiosk (droits disque, reprise après panne)
+pub async fn diagnostiquer_environnement_os(app: &AppHandle) -> OsDiagnosticReport {
+    let os_name = std::env::consts::OS.to_string();
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("./evidence"));
+
+    let probe_dir = app_data_dir.join("evidence");
+    let probe_file = probe_dir.join(".write_probe");
+
+    let evidence_dir_writable = match tokio::fs::create_dir_all(&probe_dir).await {
+        Ok(()) => match tokio::fs::write(&probe_file, b"ok").await {
+            Ok(()) => {
+                let _ = tokio::fs::remove_file(&probe_file).await;
+                true
+            }
+            Err(_) => false,
+        },
+        Err(_) => false,
+    };
+
+    let recovery_snapshot_present = app_data_dir.join("recovery_snapshot.json").exists();
+
+    let remediation_hint = if !evidence_dir_writable {
+        "Impossible d'écrire dans le dossier local d'AgoraExam. Vérifiez les droits d'accès disque ou l'antivirus.".to_string()
+    } else if os_name == "macos" {
+        "macOS prêt. Si la caméra ou le micro reste bloqué, ouvrez Réglages Système > Confidentialité et sécurité.".to_string()
+    } else {
+        "Environnement système prêt pour le verrouillage d'examen.".to_string()
+    };
+
+    OsDiagnosticReport {
+        os_name,
+        evidence_dir_writable,
+        recovery_snapshot_present,
+        ready: evidence_dir_writable,
+        remediation_hint,
     }
 }
 
@@ -342,5 +451,15 @@ mod tests {
     fn test_process_audit_runs_safely() {
         let audit = auditer_processus_systeme();
         assert!(!audit.message.is_empty());
+    }
+
+    #[test]
+    fn test_virtual_display_detection() {
+        assert!(detecter_ecran_virtuel("DisplayLink USB Display").is_some());
+        assert!(detecter_ecran_virtuel("Apple Sidecar iPad").is_some());
+        assert!(detecter_ecran_virtuel("Spacedesk Virtual Monitor").is_some());
+        assert!(detecter_ecran_virtuel("Miracast Wireless Display").is_some());
+        assert!(detecter_ecran_virtuel("DELL U2723QE").is_none());
+        assert!(detecter_ecran_virtuel("Built-in Retina Display").is_none());
     }
 }
