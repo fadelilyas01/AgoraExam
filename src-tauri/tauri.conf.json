@@ -37,6 +37,7 @@
         "ext": ["agoraexam"],
         "name": "Configuration d'examen AgoraExam",
         "description": "Fichier de configuration d'épreuve signé Ed25519 pour AgoraExam",
+        "mimeType": "application/vnd.agoraexam+json",
         "role": "Viewer"
       }
     ],

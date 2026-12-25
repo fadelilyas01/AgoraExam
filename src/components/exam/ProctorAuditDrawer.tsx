@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Shield, X, Download, Eye, Mic, AlertTriangle, CheckCircle2, KeyRound, Gavel } from "lucide-react";
+import { Shield, X, Download, Eye, Mic, AlertTriangle, CheckCircle2, KeyRound, Gavel, FileCheck2 } from "lucide-react";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { GazeDirection } from "../../services/faceDetection";
 import { invoke } from "@tauri-apps/api/core";
@@ -20,6 +20,7 @@ interface ProctorAuditDrawerProps {
   gazeDirection: GazeDirection;
   voiceDetected: boolean;
   policy: "hybrid" | "audit" | "strict";
+  attemptId?: number;
   onArbitrationApplied?: (action: "dismiss" | "observe" | "expel", newStrikes: number, note: string) => void;
 }
 
@@ -34,6 +35,7 @@ export const ProctorAuditDrawer: React.FC<ProctorAuditDrawerProps> = ({
   gazeDirection,
   voiceDetected,
   policy,
+  attemptId,
   onArbitrationApplied,
 }) => {
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -42,8 +44,37 @@ export const ProctorAuditDrawer: React.FC<ProctorAuditDrawerProps> = ({
   const [arbitrationNote, setArbitrationNote] = useState("");
   const [arbitrationBusy, setArbitrationBusy] = useState(false);
   const [arbitrationFeedback, setArbitrationFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [integrityBusy, setIntegrityBusy] = useState(false);
+  const [integrityStatus, setIntegrityStatus] = useState<{ valid: boolean; message: string } | null>(null);
 
   if (!isOpen) return null;
+
+  const handleVerifyEvidenceIntegrity = async () => {
+    if (integrityBusy) return;
+    setIntegrityBusy(true);
+    setIntegrityStatus(null);
+    try {
+      const isTauri = typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
+      if (!isTauri) {
+        setIntegrityStatus({
+          valid: false,
+          message: "La vérification locale des preuves SHA-256 + Ed25519 requiert l'application de bureau AgoraExam.",
+        });
+        return;
+      }
+      const report = await invoke<{ is_valid: boolean; message: string }>("verifier_integrite_preuves", {
+        attemptId: attemptId ?? 0,
+      });
+      setIntegrityStatus({ valid: report.is_valid, message: report.message });
+    } catch {
+      setIntegrityStatus({
+        valid: false,
+        message: "Aucun manifeste de preuve scellé trouvé pour cette tentative (aucune capture d'incident enregistrée).",
+      });
+    } finally {
+      setIntegrityBusy(false);
+    }
+  };
 
   const handleArbitration = async (action: "dismiss" | "observe" | "expel") => {
     if (arbitrationBusy) return;
@@ -284,6 +315,27 @@ export const ProctorAuditDrawer: React.FC<ProctorAuditDrawerProps> = ({
               {arbitrationFeedback.text}
             </p>
           )}
+          <div className="pt-1 border-t border-border/60 space-y-1.5">
+            <button
+              type="button"
+              disabled={integrityBusy}
+              onClick={handleVerifyEvidenceIntegrity}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              <FileCheck2 size={13} className="text-primary" />
+              {integrityBusy ? "Vérification en cours..." : "Vérifier l'intégrité des preuves (SHA-256 + Ed25519)"}
+            </button>
+            {integrityStatus && (
+              <p
+                role="status"
+                className={`text-[11px] font-medium ${
+                  integrityStatus.valid ? "text-primary" : "text-muted-foreground"
+                }`}
+              >
+                {integrityStatus.message}
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="border-t border-border p-4 flex items-center justify-between gap-3">

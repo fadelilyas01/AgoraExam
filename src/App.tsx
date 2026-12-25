@@ -774,6 +774,57 @@ export default function App() {
     };
   }, [isExamStarted, isExpelled, isFinished, mediaStream]);
 
+  // Moniteur acoustique natif Rust CPAL (Issue #15 & #26) + repli WebAudio local
+  useEffect(() => {
+    if (!isExamStarted || isExpelled || isFinished) return;
+    if (!isTauri) return;
+
+    let cancelled = false;
+    let unlistenFn: (() => void) | null = null;
+    let voiceResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const initNativeAudio = async () => {
+      try {
+        await invoke<boolean>("demarrer_surveillance_audio_native");
+        const unlisten = await listen<{ db_level: number; duration_ms: number }>(
+          "audio-anomaly-detected",
+          (event) => {
+            if (cancelled) return;
+            setVoiceDetected(true);
+            if (voiceResetTimer) clearTimeout(voiceResetTimer);
+            voiceResetTimer = setTimeout(() => setVoiceDetected(false), 3000);
+            setAuditEntries((prev) => [
+              {
+                id: `${Date.now()}-cpal`,
+                timestamp: new Date().toLocaleTimeString("fr-FR"),
+                category: "audio",
+                severity: "warning",
+                message: `Activité vocale soutenue détectée nativement (${event.payload.db_level} dB, ${Math.round(event.payload.duration_ms)} ms — 0 octet enregistré).`,
+              },
+              ...prev.slice(0, 49),
+            ]);
+          }
+        );
+        if (cancelled) {
+          unlisten();
+        } else {
+          unlistenFn = unlisten;
+        }
+      } catch {
+        // Repli silencieux sur le moniteur WebAudio local déjà actif
+      }
+    };
+
+    void initNativeAudio();
+
+    return () => {
+      cancelled = true;
+      if (voiceResetTimer) clearTimeout(voiceResetTimer);
+      if (unlistenFn) unlistenFn();
+      void invoke("arreter_surveillance_audio_native").catch(() => {});
+    };
+  }, [isExamStarted, isExpelled, isFinished, isTauri]);
+
   // Surveillance active anti-HDMI / anti-multi-écrans en cours d'examen
   useEffect(() => {
     if (!isExamStarted || isExpelled || isFinished) return;
@@ -2156,6 +2207,19 @@ export default function App() {
         gazeDirection={gazeDirection}
         voiceDetected={voiceDetected}
         policy={policy}
+        onArbitrationApplied={(action, newStrikes, note) => {
+          setStrikes(newStrikes);
+          setAuditEntries((prev) => [
+            {
+              id: `${Date.now()}-arb`,
+              timestamp: new Date().toLocaleTimeString("fr-FR"),
+              category: "kiosk",
+              severity: action === "expel" ? "critical" : "info",
+              message: `Arbitrage surveillant (${action})${note ? ` : ${note}` : ""}`,
+            },
+            ...prev.slice(0, 49),
+          ]);
+        }}
       />
     </div>
   );
