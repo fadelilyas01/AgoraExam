@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: 'macos-latest'
+          - platform: 'macos-15'
             platform-name: 'macOS (Apple Silicon & Intel)'
             os-type: 'macos'
           - platform: 'ubuntu-22.04'
